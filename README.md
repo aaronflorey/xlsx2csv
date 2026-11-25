@@ -18,6 +18,7 @@ One line per written file is printed to stdout.
 | `-p, --password` | none | Password for encrypted workbooks |
 | `--scrub` | none | Replace a column with fake data, `<col>=<type>` (1-based column, e.g. `3=email`); repeatable |
 | `--skip` | off | With `--scrub`, leave row 1 (the header) unscrubbed |
+| `--only-filled` | off | With `--scrub`, only scrub cells that are filled in (blank, space- or tab-only cells are left as is) |
 | `--seed` | random | Seed making scrubbed output reproducible across runs |
 
 Every flag can also be set with an `XLSX2CSV_<FLAG>` environment variable, for
@@ -43,4 +44,5 @@ the same number of fields.
 `last_name`, `email`, `phone`, `address`, `company`, `date`, `number`, `text`.
 The same original value always becomes the same fake value across all sheets of
 a run, so joins and duplicates survive. Empty cells stay empty. Use `--skip` to
-keep the header row and `--seed N` for repeatable output.
+keep the header row, `--only-filled` to also leave space- or tab-only cells
+as they are, and `--seed N` for repeatable output.

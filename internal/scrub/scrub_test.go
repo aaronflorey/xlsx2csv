@@ -160,6 +160,39 @@ func TestApplySeedZeroReproducible(t *testing.T) {
 	}
 }
 
+func TestApplyOnlyFilled(t *testing.T) {
+	cells := []string{"", " ", "\t", " \t ", "a", " a "}
+	newRows := func() [][]string {
+		rows := make([][]string, len(cells))
+		for i, c := range cells {
+			rows[i] = []string{c}
+		}
+		return rows
+	}
+
+	rows := newRows()
+	s := mustScrubber(t, 7, "1=word")
+	s.OnlyFilled = true
+	s.Apply(rows, false)
+	for i, c := range cells {
+		changed := rows[i][0] != c
+		if want := i >= 4; changed != want {
+			t.Errorf("OnlyFilled cell %q: got %q, changed=%v want %v", c, rows[i][0], changed, want)
+		}
+	}
+
+	rows = newRows()
+	mustScrubber(t, 7, "1=word").Apply(rows, false)
+	for i, c := range cells[1:] {
+		if rows[i+1][0] == c {
+			t.Errorf("default: cell %q was not scrubbed", c)
+		}
+	}
+	if rows[0][0] != "" {
+		t.Errorf("default: empty cell = %q", rows[0][0])
+	}
+}
+
 func TestApplyRowRules(t *testing.T) {
 	rows := [][]string{
 		{"Name", "Keep", "Email"},

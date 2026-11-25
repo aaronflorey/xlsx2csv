@@ -157,3 +157,34 @@ func TestScrubFormatFromEnvironment(t *testing.T) {
 		t.Errorf("csv = %q, want %q", got, want)
 	}
 }
+
+func TestOnlyFilledEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetRow("Sheet1", "A1", &[]any{"Ann", "1"}))
+	must(t, f.SetSheetRow("Sheet1", "A2", &[]any{" \t", "2"}))
+	path := filepath.Join(dir, "book.xlsx")
+	must(t, f.SaveAs(path))
+
+	run := func(args ...string) []string {
+		out := t.TempDir()
+		cmd := NewRootCmd("test")
+		cmd.SetArgs(append(args, "--scrub", "1=word", "--seed", "1", "-o", out, path))
+		cmd.SetOut(&strings.Builder{})
+		must(t, cmd.Execute())
+		return strings.Split(strings.TrimRight(readFile(t, filepath.Join(out, "book_Sheet1.csv")), "\n"), "\n")
+	}
+
+	if lines := run("--only-filled"); lines[0] == "Ann,1" || lines[1] != "\" \t\",2" {
+		t.Errorf("--only-filled: lines = %q", lines)
+	}
+	if lines := run(); lines[1] == "\" \t\",2" {
+		t.Errorf("default: whitespace cell not scrubbed: %q", lines)
+	}
+
+	t.Setenv("XLSX2CSV_ONLY_FILLED", "true")
+	if lines := run(); lines[1] != "\" \t\",2" {
+		t.Errorf("env: lines = %q", lines)
+	}
+}

@@ -36,6 +36,7 @@ func NewRootCmd(version string) *cobra.Command {
 			if err != nil {
 				return err //nolint:wrapcheck // message is already user-facing
 			}
+			scrubber.OnlyFilled = v.GetBool("only-filled")
 			written, err := convert.Convert(args[0], convert.Options{
 				Password:  v.GetString("password"),
 				OutputDir: v.GetString("output-dir"),
@@ -60,6 +61,7 @@ func NewRootCmd(version string) *cobra.Command {
 	f.StringArrayP("sheet", "s", nil, "only export this sheet (repeatable)")
 	f.StringArray("scrub", nil, "replace a column with fake data: <col>=<type>[:<format>], 1-based column (repeatable); date and datetime take a strftime format with _ as space, e.g. 3=date:%d/%m/%Y; types: "+strings.Join(scrub.TypeNames(), ", "))
 	f.Bool("skip", false, "with --scrub, leave row 1 (the header) unscrubbed")
+	f.Bool("only-filled", false, "with --scrub, only scrub cells that are filled in (blank, space- or tab-only cells are left as is)")
 	f.Int64("seed", 0, "seed for reproducible fake data (default: random)")
 	cobra.CheckErr(v.BindPFlags(f))
 	return cmd

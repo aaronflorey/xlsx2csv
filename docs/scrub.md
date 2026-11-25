@@ -64,6 +64,7 @@ Columns are selected by position only. There is no matching by header name, and 
 | --- | --- | --- |
 | `--scrub <col>=<type>` | none | Replace a column with fake data. Repeatable. |
 | `--skip` | `false` | Leave row 1 (the header) of each sheet unscrubbed. Without it, the header is scrubbed too. |
+| `--only-filled` | `false` | Only scrub cells that are filled in. Cells that are empty or hold only spaces and tabs are left as is, whitespace included. Without it, only a completely empty cell is skipped. |
 | `--seed <n>` | random | Seed for reproducible fake data. See [Reproducible output](#reproducible-output). |
 
 ## Fake data types
@@ -193,7 +194,7 @@ The quick-start email (`jonathon.marquardt@wilkinson.biz`) differs from the sing
 ## How values are replaced
 
 - **Consistent within a run.** The same original value always gets the same fake value for a given type, across every row and every sheet in the run. In the quick-start workbook, a second sheet whose `name` column also contains `Ann Lee` gets `Jessica Hills` too. Matching is exact and case-sensitive, so `Ann Lee` and `ann lee` get different fakes.
-- **Empty cells stay empty.** A cell with no value is left blank. A cell that contains only spaces is not empty and is scrubbed.
+- **Empty cells stay empty.** A cell with no value is left blank. By default a cell that contains only spaces or tabs is not empty and is scrubbed; pass `--only-filled` to leave such cells unchanged, with their whitespace kept.
 - **Short rows are left alone.** If a row has fewer cells than the scrubbed column, nothing is added. `--scrub 9=name` on a five-column sheet changes nothing.
 - **The header is scrubbed unless you pass `--skip`.** `--skip` applies to row 1 of each sheet.
 
@@ -214,12 +215,13 @@ Limits:
 
 ## Using environment variables
 
-Like other flags, `--scrub` and `--seed` can be set with `XLSX2CSV_`-prefixed environment variables. Separate multiple scrub rules with commas, spaces, or both:
+Like other flags, `--scrub`, `--skip`, `--only-filled` and `--seed` can be set with `XLSX2CSV_`-prefixed environment variables. Separate multiple scrub rules with commas, spaces, or both:
 
 ```sh
 XLSX2CSV_SCRUB="1=name,2=email" xlsx2csv -o out book.xlsx
 XLSX2CSV_SCRUB="1=name, 2=email 3=phone" xlsx2csv -o out book.xlsx
 XLSX2CSV_SCRUB="1=datetime:%Y-%m-%d_%H:%M 2=name" xlsx2csv -o out book.xlsx
+XLSX2CSV_ONLY_FILLED=true XLSX2CSV_SCRUB="1=name" xlsx2csv -o out book.xlsx
 ```
 
 ## Errors

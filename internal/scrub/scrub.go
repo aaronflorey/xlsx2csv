@@ -81,6 +81,10 @@ func splitSpecs(values []string) []string {
 
 // Scrubber replaces values in chosen columns with consistent fake data.
 type Scrubber struct {
+	// OnlyFilled leaves cells that are empty or hold only spaces and tabs
+	// unchanged. When false, only a literal "" is skipped.
+	OnlyFilled bool
+
 	faker *gofakeit.Faker
 	order []int                           // scrub columns ascending, for deterministic generation
 	cols  map[int]string                  // 0-based column -> scrub type
@@ -163,18 +167,26 @@ func TypeNames() []string {
 
 // Apply scrubs the configured columns of rows in place. When skipFirst is
 // true the first row (the header) is left untouched. Empty cells and columns
-// beyond a row's width are left alone.
+// beyond a row's width are left alone, as are space- or tab-only cells when
+// OnlyFilled is set.
 func (s *Scrubber) Apply(rows [][]string, skipFirst bool) {
 	for i, row := range rows {
 		if skipFirst && i == 0 {
 			continue
 		}
 		for _, col := range s.order {
-			if col < len(row) && row[col] != "" {
+			if col < len(row) && s.shouldScrub(row[col]) {
 				row[col] = s.fake(col, row[col])
 			}
 		}
 	}
+}
+
+func (s *Scrubber) shouldScrub(cell string) bool {
+	if s.OnlyFilled {
+		return strings.Trim(cell, " \t") != ""
+	}
+	return cell != ""
 }
 
 func (s *Scrubber) fake(col int, original string) string {
