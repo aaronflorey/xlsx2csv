@@ -1,0 +1,44 @@
+[tools]
+betterleaks = "1.10.1"
+go = "1.27.4"
+golangci-lint = "2.15.0"
+hk = "2.14.0"
+ls-lint = "2.3.2"
+pkl = "0.33.1"
+tombi = "1.11.3"
+
+[tasks.setup]
+description = "Install tools and dependencies, then install the git hooks"
+depends = ["install"]
+run = "hk install --mise"
+
+[tasks.install]
+description = "Download Go module dependencies"
+run = "go mod download"
+
+[tasks.build]
+description = "Build the binary to bin/xlsx2csv"
+run = "go build -o bin/xlsx2csv ./cmd/xlsx2csv"
+
+[tasks.run]
+description = "Run the CLI (pass arguments after --)"
+run = "go run ./cmd/xlsx2csv"
+
+[tasks.test]
+description = "Run the Go tests"
+run = "go test ./..."
+
+[tasks.check]
+description = "Run all hk checks"
+run = "hk check --all"
+
+[tasks.fix]
+description = "Run all hk fixers"
+run = "hk fix --all"
+
+[tasks."build:install"]
+description = "Build and install the binary to ~/.local/bin"
+run = 'go build -o "$HOME/.local/bin/xlsx2csv" ./cmd/xlsx2csv'
+
+[env]
+BETTERLEAKS_CONFIG = "{{ config_root }}/.betterleaks.toml"

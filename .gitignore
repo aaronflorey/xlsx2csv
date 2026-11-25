@@ -1,0 +1,6 @@
+/bin/
+/xlsx2csv
+.pupdate
+.pupdate.hook.lock
+hk.local.pkl
+mise.local.toml

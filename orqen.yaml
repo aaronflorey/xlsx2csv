@@ -1,0 +1,6 @@
+scope: project
+agent:
+  - opencode
+  - codex
+  - claude-code
+extends: [core,go,cli]

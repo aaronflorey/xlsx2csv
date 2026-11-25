@@ -1,0 +1,159 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xuri/excelize/v2"
+)
+
+const testPassword = "s3cret"
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // test reads a file it created
+	must(t, err)
+	return string(b)
+}
+
+func TestCommandEnvPasswordAndDelimiter(t *testing.T) {
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetName("Sheet1", "People"))
+	must(t, f.SetSheetRow("People", "A1", &[]any{"name", "note"}))
+	enc := filepath.Join(dir, "secret.xlsx")
+	must(t, f.SaveAs(enc, excelize.Options{Password: testPassword}))
+
+	out := t.TempDir()
+	t.Setenv("XLSX2CSV_PASSWORD", testPassword)
+	cmd := NewRootCmd("test")
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"-o", out, "-s", "People", enc})
+	must(t, cmd.Execute())
+	if want := filepath.Join(out, "secret_People.csv") + "\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+
+	cmd = NewRootCmd("test")
+	cmd.SetArgs([]string{"-d", "ab", "-o", out, enc})
+	if err := cmd.Execute(); err == nil {
+		t.Error("multi-char delimiter should error")
+	}
+}
+
+func TestEnvDelimiter(t *testing.T) {
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetRow("Sheet1", "A1", &[]any{"a", "b"}))
+	path := filepath.Join(dir, "w.xlsx")
+	must(t, f.SaveAs(path))
+
+	t.Setenv("XLSX2CSV_DELIMITER", ";")
+	cmd := NewRootCmd("test")
+	cmd.SetOut(&strings.Builder{})
+	cmd.SetArgs([]string{"-o", dir, path})
+	must(t, cmd.Execute())
+	if got := readFile(t, filepath.Join(dir, "w_Sheet1.csv")); got != "a;b\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	cmd := NewRootCmd("1.2.3")
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"--version"})
+	must(t, cmd.Execute())
+	if !strings.Contains(stdout.String(), "1.2.3") {
+		t.Errorf("version output = %q", stdout.String())
+	}
+}
+
+func TestConvertScrubEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetName("Sheet1", "People"))
+	must(t, f.SetSheetRow("People", "A1", &[]any{"name", "email", "id"}))
+	must(t, f.SetSheetRow("People", "A2", &[]any{"Ann", "ann@x.com", "1"}))
+	must(t, f.SetSheetRow("People", "A3", &[]any{"Ann", "", "2"}))
+	path := filepath.Join(dir, "book.xlsx")
+	must(t, f.SaveAs(path))
+
+	cmd := NewRootCmd("test")
+	out := t.TempDir()
+	cmd.SetArgs([]string{"--scrub", "1=name", "--scrub", "2=email", "--skip", "--seed", "42", "-o", out, path})
+	cmd.SetOut(&strings.Builder{})
+	must(t, cmd.Execute())
+	lines := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(out, "book_People.csv"))), "\n")
+	if len(lines) != 3 || lines[0] != "name,email,id" {
+		t.Fatalf("lines = %q", lines)
+	}
+	r2, r3 := strings.Split(lines[1], ","), strings.Split(lines[2], ",")
+	if r2[0] == "Ann" || r2[0] != r3[0] || !strings.Contains(r2[1], "@") || r3[1] != "" || r2[2] != "1" || r3[2] != "2" {
+		t.Errorf("rows = %q", lines[1:])
+	}
+
+	bad := NewRootCmd("test")
+	bad.SetArgs([]string{"--scrub", "1=bogus", "-o", t.TempDir(), path})
+	if err := bad.Execute(); err == nil {
+		t.Error("expected error for unknown type")
+	}
+}
+
+func TestScrubFromEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetRow("Sheet1", "A1", &[]any{"Ann", "ann@x.com", "555"}))
+	path := filepath.Join(dir, "book.xlsx")
+	must(t, f.SaveAs(path))
+
+	for _, env := range []string{"1=name,2=email", "1=name, 2=email 3=phone"} {
+		t.Setenv("XLSX2CSV_SCRUB", env)
+		cmd := NewRootCmd("test")
+		out := t.TempDir()
+		cmd.SetArgs([]string{"--seed", "0", "-o", out, path})
+		cmd.SetOut(&strings.Builder{})
+		must(t, cmd.Execute())
+		fields := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(out, "book_Sheet1.csv"))), ",")
+		if len(fields) != 3 || fields[0] == "Ann" || !strings.Contains(fields[1], "@") || fields[1] == "ann@x.com" {
+			t.Errorf("XLSX2CSV_SCRUB=%q: fields = %q", env, fields)
+		}
+		if (fields[2] == "555") != !strings.Contains(env, "3=phone") {
+			t.Errorf("XLSX2CSV_SCRUB=%q: column 3 = %q", env, fields[2])
+		}
+	}
+}
+
+func TestScrubFormatFromEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetRow("Sheet1", "A1", &[]any{"Ann Lee", "Ann Lee"}))
+	path := filepath.Join(dir, "book.xlsx")
+	must(t, f.SaveAs(path))
+
+	t.Setenv("XLSX2CSV_SCRUB", "1=datetime:%Y-%m-%d_%H:%M 2=name")
+	cmd := NewRootCmd("test")
+	out := t.TempDir()
+	cmd.SetArgs([]string{"--seed", "42", "-o", out, path})
+	cmd.SetOut(&strings.Builder{})
+	must(t, cmd.Execute())
+	if got, want := strings.TrimSpace(readFile(t, filepath.Join(out, "book_Sheet1.csv"))), `1978-05-20 12:57,Lizzie Stephens`; got != want {
+		t.Errorf("csv = %q, want %q", got, want)
+	}
+}
