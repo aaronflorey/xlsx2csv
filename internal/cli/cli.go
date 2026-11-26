@@ -44,6 +44,8 @@ func NewRootCmd(version string) *cobra.Command {
 				Sheets:    v.GetStringSlice("sheet"),
 				Scrubber:  scrubber,
 				SkipFirst: v.GetBool("skip"),
+
+				SheetNames: v.GetStringSlice("sheet-name"),
 			})
 			for _, path := range written {
 				if _, werr := fmt.Fprintln(cmd.OutOrStdout(), path); werr != nil {
@@ -59,7 +61,8 @@ func NewRootCmd(version string) *cobra.Command {
 	f.StringP("output-dir", "o", ".", "directory for the CSV files (created if missing)")
 	f.StringP("delimiter", "d", ",", "single-character field delimiter")
 	f.StringArrayP("sheet", "s", nil, "only export this sheet (repeatable)")
-	f.StringArray("scrub", nil, "replace a column with fake data: <col>=<type>[:<format>], 1-based column (repeatable); date and datetime take a strftime format with _ as space, e.g. 3=date:%d/%m/%Y; types: "+strings.Join(scrub.TypeNames(), ", "))
+	f.StringArray("sheet-name", nil, "output file name for a sheet: [<sheet>!]<filename>, sheet is a name or 1-based index; .csv is optional; the sheet may be omitted only when one sheet is exported (repeatable)")
+	f.StringArray("scrub", nil, "replace a column with fake data: [<sheet>!]<col>=<type>[:<format>], 1-based column, optional sheet name or 1-based index (repeatable); date and datetime take a strftime format with _ as space, e.g. 3=date:%d/%m/%Y; types: "+strings.Join(scrub.TypeNames(), ", "))
 	f.Bool("skip", false, "with --scrub, leave row 1 (the header) unscrubbed")
 	f.Bool("only-filled", false, "with --scrub, only scrub cells that are filled in (blank, space- or tab-only cells are left as is)")
 	f.Int64("seed", 0, "seed for reproducible fake data (default: random)")

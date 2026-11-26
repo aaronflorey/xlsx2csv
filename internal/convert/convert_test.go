@@ -3,8 +3,10 @@ package convert
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"xlsx2csv/internal/scrub"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -168,6 +170,172 @@ func TestDimensionWidth(t *testing.T) {
 	for dim, want := range map[string]int{"A1:F20": 6, "B2:AA3": 27, "A1": 0, "": 0, "A1:??": 0} {
 		if got := dimensionWidth(dim); got != want {
 			t.Errorf("dimensionWidth(%q) = %d, want %d", dim, got, want)
+		}
+	}
+}
+
+// makeNameBook builds People, Orders and "Q1 Sales" sheets, each with the
+// rows "name,email" / "Ann,ann@x.com".
+func makeNameBook(t *testing.T) string {
+	t.Helper()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetName("Sheet1", "People"))
+	for _, s := range []string{"Orders", "Q1 Sales"} {
+		if _, err := f.NewSheet(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []string{"People", "Orders", "Q1 Sales"} {
+		must(t, f.SetSheetRow(s, "A1", &[]any{"name", "email"}))
+		must(t, f.SetSheetRow(s, "A2", &[]any{"Ann", "ann@x.com"}))
+	}
+	path := filepath.Join(t.TempDir(), "book.xlsx")
+	must(t, f.SaveAs(path))
+	return path
+}
+
+func scrubber(t *testing.T, specs ...string) *scrub.Scrubber {
+	t.Helper()
+	seed := int64(9)
+	s, err := scrub.New(specs, &seed)
+	must(t, err)
+	return s
+}
+
+func csvRow(t *testing.T, dir, file string) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(dir, file))), "\n")
+	return strings.Split(lines[1], ",")
+}
+
+func TestScopedScrubRules(t *testing.T) {
+	path := makeNameBook(t)
+	dir := t.TempDir()
+	// Global name on col 1; Orders overrides col 1 with word and adds col 2;
+	// the quoted ref and an index ref target the other sheets.
+	_, err := Convert(path, Options{OutputDir: dir, Delimiter: ',', Scrubber: scrubber(t,
+		"1=name", "Orders!1=word", "Orders!2=email", "'Q1 Sales'!2=email", "1!2=phone")})
+	must(t, err)
+	people := csvRow(t, dir, "book_People.csv")
+	orders := csvRow(t, dir, "book_Orders.csv")
+	q1 := csvRow(t, dir, "book_Q1 Sales.csv")
+	if people[0] == "Ann" || strings.Contains(people[1], "@") {
+		t.Errorf("People = %q: want col 1 scrubbed, col 2 a phone", people)
+	}
+	if orders[0] == "Ann" || strings.Contains(orders[0], " ") || !strings.Contains(orders[1], "@") || orders[1] == "ann@x.com" {
+		t.Errorf("Orders = %q: want a word override and a fake email", orders)
+	}
+	if q1[0] == "Ann" {
+		t.Errorf("Q1 Sales = %q: global rule should still apply", q1)
+	}
+	if q1[1] != orders[1] {
+		t.Errorf("same original email got different fakes across sheets: %q vs %q", q1[1], orders[1])
+	}
+	if people[0] != q1[0] {
+		t.Errorf("same original name got different fakes: %q vs %q", people[0], q1[0])
+	}
+}
+
+func TestScrubRefErrors(t *testing.T) {
+	path := makeNameBook(t)
+	cases := map[string]struct {
+		spec   string
+		sheets []string
+		want   string
+	}{
+		"unknown name":     {"Nope!1=name", nil, `unknown sheet "Nope"`},
+		"index too big":    {"4!1=name", nil, `unknown sheet "4"`},
+		"index zero":       {"0!1=name", nil, `unknown sheet "0"`},
+		"not exported":     {"Orders!1=name", []string{"People"}, "not being exported"},
+		"duplicate by idx": {"People!1=name", nil, ""},
+	}
+	for name, c := range cases {
+		specs := []string{c.spec}
+		if name == "duplicate by idx" {
+			specs = append(specs, "1!1=email")
+			c.want = "more than once"
+		}
+		_, err := Convert(path, Options{OutputDir: t.TempDir(), Delimiter: ',', Sheets: c.sheets, Scrubber: scrubber(t, specs...)})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestSheetNames(t *testing.T) {
+	path := makeNameBook(t)
+	run := func(sheets, names []string) (string, []string, error) {
+		dir := t.TempDir()
+		written, err := Convert(path, Options{OutputDir: dir, Delimiter: ',', Sheets: sheets, SheetNames: names})
+		files := make([]string, 0, len(written))
+		for _, w := range written {
+			files = append(files, filepath.Base(w))
+		}
+		return dir, files, err
+	}
+	ok := map[string]struct {
+		sheets, names []string
+		want          []string
+	}{
+		"by name, csv appended": {nil, []string{"People!people"}, []string{"people.csv", "book_Orders.csv", "book_Q1 Sales.csv"}},
+		"by index, csv kept":    {nil, []string{"2!o.CSV"}, []string{"book_People.csv", "o.CSV", "book_Q1 Sales.csv"}},
+		"quoted ref":            {nil, []string{"'Q1 Sales'!q"}, []string{"book_People.csv", "book_Orders.csv", "q.csv"}},
+		"bare, one sheet":       {[]string{"Orders"}, []string{"mine"}, []string{"mine.csv"}},
+		"auto name suffixed":    {nil, []string{"People!book_Orders"}, []string{"book_Orders.csv", "book_Orders_2.csv", "book_Q1 Sales.csv"}},
+	}
+	for name, c := range ok {
+		dir, files, err := run(c.sheets, c.names)
+		if err != nil || !reflect.DeepEqual(files, c.want) {
+			t.Errorf("%s: files = %v, err = %v; want %v", name, files, err, c.want)
+			continue
+		}
+		for _, f := range files {
+			if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+	bad := map[string]struct {
+		sheets, names []string
+		want          string
+	}{
+		"bare, many sheets": {nil, []string{"mine"}, "use <sheet>!<filename>"},
+		"unknown ref":       {nil, []string{"Nope!x"}, `unknown sheet "Nope"`},
+		"not exported":      {[]string{"People"}, []string{"Orders!x"}, "not being exported"},
+		"same sheet twice":  {nil, []string{"People!a", "1!b"}, "named more than once"},
+		"same file":         {nil, []string{"People!a", "Orders!A.csv"}, "both be written"},
+		"slash":             {nil, []string{"People!d/x"}, "path separator"},
+		"backslash":         {nil, []string{"People!d\\x"}, "path separator"},
+		"empty name":        {nil, []string{"People!"}, "empty"},
+		"only extension":    {nil, []string{"People!.csv"}, "empty"},
+		"empty ref":         {nil, []string{"!x"}, "empty sheet reference"},
+	}
+	for name, c := range bad {
+		if _, _, err := run(c.sheets, c.names); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestResolveRef(t *testing.T) {
+	all := []string{"2", "a!b", "Q1 Sales"}
+	cases := map[string]string{
+		"2":          "2", // an exact name beats the index
+		"1":          "2",
+		"3":          "Q1 Sales",
+		"'a!b'":      "a!b",
+		"'Q1 Sales'": "Q1 Sales",
+		"Q1 Sales":   "Q1 Sales",
+	}
+	for ref, want := range cases {
+		if got, err := resolveRef(all, ref); err != nil || got != want {
+			t.Errorf("resolveRef(%q) = %q, %v; want %q", ref, got, err, want)
+		}
+	}
+	for _, ref := range []string{"0", "4", "01", "x", "''"} {
+		if _, err := resolveRef(all, ref); err == nil {
+			t.Errorf("resolveRef(%q): expected error", ref)
 		}
 	}
 }

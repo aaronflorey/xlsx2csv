@@ -30,7 +30,7 @@ func TestNewScrubberSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := [][]string{{"Ann"}}
-	noop.Apply(rows, false)
+	noop.Apply("", rows, false)
 	if rows[0][0] != "Ann" {
 		t.Errorf("no specs should leave rows unchanged, got %v", rows)
 	}
@@ -49,7 +49,7 @@ func TestTypeNames(t *testing.T) {
 	for _, typ := range want {
 		s := mustScrubber(t, 1, "1="+typ)
 		rows := [][]string{{"orig"}}
-		s.Apply(rows, false)
+		s.Apply("", rows, false)
 		if rows[0][0] == "" || rows[0][0] == "orig" {
 			t.Errorf("type %s produced %q", typ, rows[0][0])
 		}
@@ -113,7 +113,7 @@ func TestNewScrubberErrors(t *testing.T) {
 func TestApplyConsistentAndDistinct(t *testing.T) {
 	s := mustScrubber(t, 1, "1=name")
 	rows := [][]string{{"Ann"}, {"Bob"}, {"Ann"}, {"Cy"}}
-	s.Apply(rows, false)
+	s.Apply("", rows, false)
 	if rows[0][0] != rows[2][0] {
 		t.Errorf("same input gave %q and %q", rows[0][0], rows[2][0])
 	}
@@ -122,7 +122,7 @@ func TestApplyConsistentAndDistinct(t *testing.T) {
 	}
 	// Cache is shared across later calls (e.g. other sheets).
 	more := [][]string{{"Bob"}}
-	s.Apply(more, false)
+	s.Apply("", more, false)
 	if more[0][0] != rows[1][0] {
 		t.Errorf("cache not shared across Apply calls")
 	}
@@ -131,7 +131,7 @@ func TestApplyConsistentAndDistinct(t *testing.T) {
 func TestApplySeedReproducible(t *testing.T) {
 	run := func(seed int64) [][]string {
 		rows := [][]string{{"a", "x@y.z"}, {"b", "p@q.r"}}
-		mustScrubber(t, seed, "1=name", "2=email").Apply(rows, false)
+		mustScrubber(t, seed, "1=name", "2=email").Apply("", rows, false)
 		return rows
 	}
 	if a, b := run(42), run(42); !reflect.DeepEqual(a, b) {
@@ -145,7 +145,7 @@ func TestApplySeedReproducible(t *testing.T) {
 func TestApplySeedZeroReproducible(t *testing.T) {
 	run := func(seed int64) string {
 		rows := [][]string{{"a"}}
-		mustScrubber(t, seed, "1=name").Apply(rows, false)
+		mustScrubber(t, seed, "1=name").Apply("", rows, false)
 		return rows[0][0]
 	}
 	if a, b := run(0), run(0); a != b {
@@ -173,7 +173,7 @@ func TestApplyOnlyFilled(t *testing.T) {
 	rows := newRows()
 	s := mustScrubber(t, 7, "1=word")
 	s.OnlyFilled = true
-	s.Apply(rows, false)
+	s.Apply("", rows, false)
 	for i, c := range cells {
 		changed := rows[i][0] != c
 		if want := i >= 4; changed != want {
@@ -182,7 +182,7 @@ func TestApplyOnlyFilled(t *testing.T) {
 	}
 
 	rows = newRows()
-	mustScrubber(t, 7, "1=word").Apply(rows, false)
+	mustScrubber(t, 7, "1=word").Apply("", rows, false)
 	for i, c := range cells[1:] {
 		if rows[i+1][0] == c {
 			t.Errorf("default: cell %q was not scrubbed", c)
@@ -200,7 +200,7 @@ func TestApplyRowRules(t *testing.T) {
 		{"", "k2", "a@b.c"},
 	}
 	s := mustScrubber(t, 7, "1=name", "3=email", "9=text") // column 9 is out of range
-	s.Apply(rows, true)
+	s.Apply("", rows, true)
 	if !reflect.DeepEqual(rows[0], []string{"Name", "Keep", "Email"}) {
 		t.Errorf("header changed: %v", rows[0])
 	}
@@ -216,8 +216,89 @@ func TestApplyRowRules(t *testing.T) {
 
 	// Without skip the header is scrubbed too.
 	hdr := [][]string{{"Name", "Keep", "Email"}}
-	mustScrubber(t, 7, "1=name").Apply(hdr, false)
+	mustScrubber(t, 7, "1=name").Apply("", hdr, false)
 	if hdr[0][0] == "Name" {
 		t.Errorf("header not scrubbed without skip")
+	}
+}
+
+func TestParseSpecSheetRefs(t *testing.T) {
+	cases := map[string]struct {
+		spec string
+		ref  string
+		col  int
+		typ  string
+	}{
+		"global":           {"1=name", "", 0, "name"},
+		"name":             {"People!3=email", "People", 2, "email"},
+		"index":            {"2!1=name", "2", 0, "name"},
+		"quoted":           {"'Q1 Sales'!2=date:%Y", "'Q1 Sales'", 1, "date"},
+		"last bang":        {"'a!b'!2=name", "'a!b'", 1, "name"},
+		"bang then digits": {"a!1=b!2=name", "a!1=b", 1, "name"},
+		"name with = and:": {"x=1:y!4=word", "x=1:y", 3, "word"},
+		"global format":    {"1=date:%d!%m", "", 0, "date"},
+	}
+	for name, c := range cases {
+		ref, col, typ, _, err := parseSpec(c.spec)
+		if err != nil || ref != c.ref || col != c.col || typ != c.typ {
+			t.Errorf("%s: parseSpec(%q) = %q, %d, %q, %v; want %q, %d, %q", name, c.spec, ref, col, typ, err, c.ref, c.col, c.typ)
+		}
+	}
+	for _, bad := range []string{"!1=name", "People!x=name", "People!0=name", "People!1=bogus"} {
+		if _, _, _, _, err := parseSpec(bad); err == nil {
+			t.Errorf("parseSpec(%q): expected error", bad)
+		}
+	}
+}
+
+func TestSplitSpecsSheetRefs(t *testing.T) {
+	// Refs containing commas are not supported; everything else splits.
+	got := splitSpecs([]string{"1=name,People!3=email, 2!1=date:%b_%e,_%Y,Other!2=word", "'Q1 Sales'!2=text"})
+	want := []string{"1=name", "People!3=email", "2!1=date:%b_%e,_%Y", "Other!2=word", "'Q1 Sales'!2=text"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("splitSpecs = %q, want %q", got, want)
+	}
+}
+
+func TestNewScopedDuplicates(t *testing.T) {
+	if _, err := New([]string{"People!1=name", "People!1=email"}, nil); err == nil {
+		t.Error("same ref and column twice: expected error")
+	}
+	// The same column in different scopes is fine.
+	if _, err := New([]string{"1=name", "People!1=email", "2!1=word"}, nil); err != nil {
+		t.Errorf("different scopes: %v", err)
+	}
+	s := mustScrubber(t, 1, "People!1=name", "1!1=email")
+	err := s.Bind(map[string]string{"People": "People", "1": "People"})
+	if err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Errorf("refs resolving to one sheet: err = %v", err)
+	}
+}
+
+func TestApplySheetScopedRules(t *testing.T) {
+	s := mustScrubber(t, 5, "1=name", "2=date:%Y", "B!1=word", "B!2=date")
+	if got := s.Refs(); !reflect.DeepEqual(got, []string{"B"}) {
+		t.Fatalf("Refs = %v", got)
+	}
+	if err := s.Bind(map[string]string{"B": "Sheet B"}); err != nil {
+		t.Fatal(err)
+	}
+	a := [][]string{{"Ann", "x"}}
+	b := [][]string{{"Ann", "x"}}
+	s.Apply("Sheet A", a, false)
+	s.Apply("Sheet B", b, false)
+	if a[0][0] == "Ann" || len(a[0][1]) != 4 {
+		t.Errorf("global rules on A: %q", a[0])
+	}
+	if strings.Contains(b[0][0], " ") || len(b[0][1]) != len("2006-01-02") {
+		t.Errorf("scoped rules on B should override global type and drop its format: %q", b[0])
+	}
+	// The cache is shared: the same original gets the same fake in both scopes' types.
+	c := [][]string{{"x", "x"}}
+	d := [][]string{{"x", "x"}}
+	s.Apply("Sheet A", c, false)
+	s.Apply("Sheet A", d, false)
+	if c[0][0] != d[0][0] {
+		t.Errorf("same value got different fakes: %q vs %q", c[0][0], d[0][0])
 	}
 }

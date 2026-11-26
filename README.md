@@ -16,7 +16,8 @@ One line per written file is printed to stdout.
 | `-d, --delimiter` | `,` | Single-character field delimiter |
 | `-s, --sheet` | all | Only export this sheet; repeatable; unknown names are an error |
 | `-p, --password` | none | Password for encrypted workbooks |
-| `--scrub` | none | Replace a column with fake data, `<col>=<type>` (1-based column, e.g. `3=email`); repeatable |
+| `--sheet-name` | none | Output file name for a sheet, `[<sheet>!]<filename>`; repeatable (see below) |
+| `--scrub` | none | Replace a column with fake data, `[<sheet>!]<col>=<type>` (1-based column, e.g. `3=email`, or `People!3=email` for one sheet); repeatable |
 | `--skip` | off | With `--scrub`, leave row 1 (the header) unscrubbed |
 | `--only-filled` | off | With `--scrub`, only scrub cells that are filled in (blank, space- or tab-only cells are left as is) |
 | `--seed` | random | Seed making scrubbed output reproducible across runs |
@@ -29,6 +30,18 @@ the password, which keeps it out of your shell history:
 
 Rows are padded with empty fields to the sheet's width, so every row of a CSV has
 the same number of fields.
+
+## Naming output files
+
+`--sheet-name 'People!people.csv'` writes the `People` sheet to `people.csv` in
+the output directory instead of `<input-basename>_People.csv`. The sheet is a
+name or a 1-based index (`--sheet-name '2!orders'`), optionally in single quotes
+(`'Q1 Sales'!q1`). `.csv` is added when missing. The prefix may be dropped only
+when exactly one sheet is exported (`-s People --sheet-name people`). Names
+must not contain path separators, and each sheet and file may be named once.
+Sheets without a custom name keep their automatic name, with `_2`, `_3`, ... if
+it would clash with a custom one. In an environment variable
+(`XLSX2CSV_SHEET_NAME`), prefer the index form since values are split on spaces.
 
 ## Development
 
@@ -46,3 +59,7 @@ The same original value always becomes the same fake value across all sheets of
 a run, so joins and duplicates survive. Empty cells stay empty. Use `--skip` to
 keep the header row, `--only-filled` to also leave space- or tab-only cells
 as they are, and `--seed N` for repeatable output.
+
+Prefix a rule with a sheet name or 1-based index to scrub only that sheet:
+`--scrub People!3=email` or `--scrub 2!1=name`. A sheet rule overrides the
+global rule for the same column on that sheet. See [docs/scrub.md](docs/scrub.md).

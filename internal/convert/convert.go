@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"xlsx2csv/internal/scrub"
 
@@ -22,6 +23,10 @@ type Options struct {
 	Sheets    []string        // empty means every sheet
 	Scrubber  *scrub.Scrubber // nil means no scrubbing
 	SkipFirst bool            // leave row 1 unscrubbed
+
+	// SheetNames are "[<sheetref>!]<filename>" output names; the ref may be
+	// omitted only when exactly one sheet is exported.
+	SheetNames []string
 }
 
 // Convert writes one CSV per selected sheet and returns the paths written.
@@ -41,14 +46,28 @@ func Convert(path string, opts Options) (written []string, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := bindScrubber(opts.Scrubber, f.GetSheetList(), sheets); err != nil {
+		return nil, err
+	}
+	custom, err := customFileNames(f.GetSheetList(), sheets, opts.SheetNames)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(opts.OutputDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create output directory: %w", err)
 	}
 
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	used := map[string]bool{}
+	for _, name := range custom {
+		used[strings.ToLower(strings.TrimSuffix(name, csvExt(name)))] = true
+	}
 	for _, sheet := range sheets {
-		out := filepath.Join(opts.OutputDir, uniqueName(base+"_"+sanitize(sheet), used)+".csv")
+		name, isCustom := custom[sheet]
+		if !isCustom {
+			name = uniqueName(base+"_"+sanitize(sheet), used) + ".csv"
+		}
+		out := filepath.Join(opts.OutputDir, name)
 		rows, err := f.GetRows(sheet)
 		if err != nil {
 			return written, fmt.Errorf("read sheet %q: %w", sheet, err)
@@ -59,7 +78,7 @@ func Convert(path string, opts Options) (written []string, err error) {
 		}
 		padRows(rows, dimensionWidth(dim))
 		if opts.Scrubber != nil {
-			opts.Scrubber.Apply(rows, opts.SkipFirst)
+			opts.Scrubber.Apply(sheet, rows, opts.SkipFirst)
 		}
 		if err := writeCSV(out, rows, opts.Delimiter); err != nil {
 			return written, fmt.Errorf("write sheet %q: %w", sheet, err)
@@ -112,6 +131,122 @@ func selectSheets(all, wanted []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// resolveRef maps a sheet reference to a sheet name: an exact name wins, then
+// a 1-based index in workbook order. A reference wrapped in single quotes
+// ('Q1 Sales') is unquoted first.
+func resolveRef(all []string, ref string) (string, error) {
+	if contains(all, ref) {
+		return ref, nil
+	}
+	if len(ref) >= 2 && strings.HasPrefix(ref, "'") && strings.HasSuffix(ref, "'") {
+		ref = ref[1 : len(ref)-1]
+		if contains(all, ref) {
+			return ref, nil
+		}
+	}
+	if n, err := strconv.Atoi(ref); err == nil && n >= 1 && n <= len(all) && strconv.Itoa(n) == ref {
+		return all[n-1], nil
+	}
+	return "", fmt.Errorf("unknown sheet %q (available: %s)", ref, strings.Join(all, ", "))
+}
+
+// resolveExported is resolveRef that also requires the sheet to be exported.
+func resolveExported(all, exported []string, ref string) (string, error) {
+	sheet, err := resolveRef(all, ref)
+	if err != nil {
+		return "", err
+	}
+	if !contains(exported, sheet) {
+		return "", fmt.Errorf("sheet %q (from %q) is not being exported; check --sheet", sheet, ref)
+	}
+	return sheet, nil
+}
+
+// bindScrubber resolves the sheet refs of the scrubber's scoped rules.
+func bindScrubber(sc *scrub.Scrubber, all, exported []string) error {
+	if sc == nil {
+		return nil
+	}
+	resolved := map[string]string{}
+	for _, ref := range sc.Refs() {
+		sheet, err := resolveExported(all, exported, ref)
+		if err != nil {
+			return fmt.Errorf("--scrub: %w", err)
+		}
+		resolved[ref] = sheet
+	}
+	if err := sc.Bind(resolved); err != nil {
+		return fmt.Errorf("--scrub: %w", err)
+	}
+	return nil
+}
+
+// customFileNames parses --sheet-name values into sheet -> CSV file name.
+func customFileNames(all, exported, values []string) (map[string]string, error) {
+	names := map[string]string{}
+	owner := map[string]string{} // lower-cased file name -> sheet
+	for _, value := range values {
+		ref, name, hasRef := splitSheetName(value)
+		if !hasRef {
+			if len(exported) != 1 {
+				return nil, fmt.Errorf("--sheet-name %q: %d sheets are exported, so use <sheet>!<filename>", value, len(exported))
+			}
+			ref = exported[0]
+		}
+		if ref == "" {
+			return nil, fmt.Errorf("--sheet-name %q: empty sheet reference", value)
+		}
+		file, err := csvFileName(name)
+		if err != nil {
+			return nil, fmt.Errorf("--sheet-name %q: %w", value, err)
+		}
+		sheet, err := resolveExported(all, exported, ref)
+		if err != nil {
+			return nil, fmt.Errorf("--sheet-name: %w", err)
+		}
+		if _, dup := names[sheet]; dup {
+			return nil, fmt.Errorf("--sheet-name: sheet %q is named more than once", sheet)
+		}
+		if other, dup := owner[strings.ToLower(file)]; dup {
+			return nil, fmt.Errorf("--sheet-name: sheets %q and %q would both be written to %s", other, sheet, file)
+		}
+		names[sheet] = file
+		owner[strings.ToLower(file)] = sheet
+	}
+	return names, nil
+}
+
+// splitSheetName splits "[<ref>!]<name>" at the last "!".
+func splitSheetName(value string) (ref, name string, hasRef bool) {
+	i := strings.LastIndex(value, "!")
+	if i < 0 {
+		return "", value, false
+	}
+	return value[:i], value[i+1:], true
+}
+
+// csvFileName validates a custom file name and appends ".csv" when missing.
+func csvFileName(name string) (string, error) {
+	if strings.ContainsAny(name, `/\`) {
+		return "", errors.New("file name must not contain a path separator")
+	}
+	if strings.TrimSuffix(name, csvExt(name)) == "" {
+		return "", errors.New("file name is empty")
+	}
+	if csvExt(name) == "" {
+		name += ".csv"
+	}
+	return name, nil
+}
+
+// csvExt returns the trailing ".csv" of name in its original case, or "".
+func csvExt(name string) string {
+	if len(name) >= 4 && strings.EqualFold(name[len(name)-4:], ".csv") {
+		return name[len(name)-4:]
+	}
+	return ""
 }
 
 func contains(list []string, s string) bool {

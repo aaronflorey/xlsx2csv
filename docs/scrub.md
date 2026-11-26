@@ -46,9 +46,10 @@ Any column without a `--scrub` rule is copied through unchanged.
 ## Syntax
 
 ```
---scrub <col>=<type>[:<format>]
+--scrub [<sheet>!]<col>=<type>[:<format>]
 ```
 
+- `<sheet>` is optional. Without it the rule applies to every exported sheet. See [Targeting a sheet](#targeting-a-sheet).
 - `<col>` is a 1-based column number: `1` is column A, `2` is column B, and so on. It must be an integer of 1 or more.
 - `<type>` is one of the [fake data types](#fake-data-types) below. Type names are case-sensitive: `name` works, `Name` does not.
 - `<format>` is optional and only accepted by `date` and `datetime`. See [Date formats](#date-formats).
@@ -56,13 +57,31 @@ Any column without a `--scrub` rule is copied through unchanged.
 - Repeat the flag once per column, or list several rules in one value separated by commas: `--scrub 1=name,2=email`. A comma only separates rules when a column number and `=` follow it.
 - Each column may appear only once.
 
-Columns are selected by position only. There is no matching by header name, and no per-sheet targeting: every exported sheet gets the same column rules. To scrub only some sheets, limit the export with `-s`/`--sheet`.
+Columns are selected by position only. There is no matching by header name.
+
+### Targeting a sheet
+
+Put a sheet reference and `!` in front of a rule to apply it to one sheet only. A reference is either a sheet name or a 1-based sheet index in workbook order:
+
+```sh
+xlsx2csv --scrub 1=name --scrub People!3=email book.xlsx          # name everywhere, email on People only
+xlsx2csv --scrub 2!1=name book.xlsx                               # column 1 of the second sheet
+xlsx2csv --scrub "'Q1 Sales'!2=date:%Y" book.xlsx                 # quoted name with a space
+```
+
+- **Name or index.** An exact sheet name wins; otherwise an all-digit reference is an index (`1` to the number of sheets). A sheet literally named `2` is therefore reached by name, not as the second sheet.
+- **Quoting.** A reference may be wrapped in single quotes, Excel style: `'Q1 Sales'!2=name`. The quotes are removed. Quote the whole argument for your shell as needed.
+- **Where the reference ends.** The sheet name may contain `=`, `:`, `,`, `!` and digits. The reference ends at the last `!` that is directly followed by `<col>=`, so `'a!b'!2=name` targets the sheet `a!b`. In a comma-separated list, a rule is recognised after a comma when `[<sheet>!]<col>=` follows, but a sheet name that itself contains a comma is not supported in such a list; repeat `--scrub` instead.
+- **Precedence.** On a sheet, a rule written for that sheet replaces the global rule for the same column (including its date format). Other global rules still apply.
+- **Duplicates.** A column may appear only once per scope. Two references that resolve to the same sheet, such as `People!1=...` and `1!1=...` when `People` is the first sheet, count as the same scope and are rejected for a shared column.
+- **Errors.** An unknown sheet is an error (`unknown sheet "Nope"`). So is a sheet that exists but is not exported because of `-s`/`--sheet`.
+- **One fake pool.** Rules on different sheets share the same fake values, so an original value gets the same fake everywhere it is scrubbed with the same type.
 
 ### Related flags
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--scrub <col>=<type>` | none | Replace a column with fake data. Repeatable. |
+| `--scrub [<sheet>!]<col>=<type>` | none | Replace a column with fake data, on every sheet or only the named one. Repeatable. |
 | `--skip` | `false` | Leave row 1 (the header) of each sheet unscrubbed. Without it, the header is scrubbed too. |
 | `--only-filled` | `false` | Only scrub cells that are filled in. Cells that are empty or hold only spaces and tabs are left as is, whitespace included. Without it, only a completely empty cell is skipped. |
 | `--seed <n>` | random | Seed for reproducible fake data. See [Reproducible output](#reproducible-output). |
@@ -222,7 +241,10 @@ XLSX2CSV_SCRUB="1=name,2=email" xlsx2csv -o out book.xlsx
 XLSX2CSV_SCRUB="1=name, 2=email 3=phone" xlsx2csv -o out book.xlsx
 XLSX2CSV_SCRUB="1=datetime:%Y-%m-%d_%H:%M 2=name" xlsx2csv -o out book.xlsx
 XLSX2CSV_ONLY_FILLED=true XLSX2CSV_SCRUB="1=name" xlsx2csv -o out book.xlsx
+XLSX2CSV_SCRUB="1=name 2!3=email" xlsx2csv -o out book.xlsx
 ```
+
+Environment values are split on spaces, so a sheet name containing a space cannot be used there. Use the index form (`2!3=email`) in environment variables.
 
 ## Errors
 
@@ -230,7 +252,7 @@ An invalid rule stops the command with an error that names the rule:
 
 | Input | Error |
 | --- | --- |
-| `--scrub 1name` | `invalid --scrub "1name": want <col>=<type>` |
+| `--scrub 1name` | `invalid --scrub "1name": want [<sheet>!]<col>=<type>[:<format>]` |
 | `--scrub x=name` | `invalid --scrub "x=name": column "x" is not an integer` |
 | `--scrub 0=name` | `invalid --scrub "0=name": column must be >= 1` |
 | `--scrub 1=bogus` | `invalid --scrub "1=bogus": unknown type "bogus" (available: address, bool, city, company, country, credit_card, date, datetime, domain, email, first_name, ipv4, job_title, last_name, name, number, paragraph, phone, ssn, state, street, text, url, username, uuid, word, zip)` |
@@ -241,4 +263,7 @@ An invalid rule stops the command with an error that names the rule:
 | `--scrub 1=name,bogus` | `invalid --scrub "1=name,bogus": unknown type "name,bogus" (available: …)` |
 | `--scrub 1=Name` | `invalid --scrub "1=Name": unknown type "Name" (available: …)` |
 | `--scrub 1=name --scrub 1=email` | `invalid --scrub "1=email": column 1 given more than once` |
+| `--scrub Nope!1=name` | `--scrub: unknown sheet "Nope" (available: …)` |
+| `--scrub Orders!1=name -s People` | `--scrub: sheet "Orders" (from "Orders") is not being exported; check --sheet` |
+| `--scrub People!1=name --scrub 1!1=email` | `invalid --scrub: column 1 of sheet "People" given more than once ("People" and "1")` |
 | `--seed abc` | `invalid argument "abc" for "--seed" flag: strconv.ParseInt: parsing "abc": invalid syntax` |

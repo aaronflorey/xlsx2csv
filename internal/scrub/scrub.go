@@ -3,6 +3,7 @@ package scrub
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -53,11 +54,20 @@ var dateLayouts = map[string]string{
 }
 
 // specBoundary matches a comma that separates a type from a following
-// "<int>=" column spec; group 1 is the start of that next spec.
-var specBoundary = regexp.MustCompile(`\s*,\s*(\d+\s*=)`)
+// "[<sheetref>!]<int>=" spec; group 1 is the start of that next spec. A sheet
+// ref containing a comma is not recognised here.
+var specBoundary = regexp.MustCompile(`\s*,\s*((?:[^,]*!)?\d+\s*=)`)
 
-// splitSpecs splits each value at commas that precede a "<int>=" spec, so
-// "1=name,2=email" (e.g. from XLSX2CSV_SCRUB) yields two specs. Stray commas
+// scopeBoundary matches the "!" that ends a sheet ref: one immediately
+// followed by "<int>=". The last such "!" in a spec wins, since sheet names
+// may themselves contain "!".
+var scopeBoundary = regexp.MustCompile(`!(\d+\s*=)`)
+
+// globalSpec matches a spec with no sheet ref.
+var globalSpec = regexp.MustCompile(`^\s*\d+\s*=`)
+
+// splitSpecs splits each value at commas that precede a "[<sheetref>!]<int>="
+// spec, so "1=name,2=email" (e.g. from XLSX2CSV_SCRUB) yields two specs. Stray commas
 // left at the ends of a piece by whitespace splitting are dropped; any other
 // comma stays part of the spec and is rejected later as an unknown type.
 func splitSpecs(values []string) []string {
@@ -79,71 +89,187 @@ func splitSpecs(values []string) []string {
 	return out
 }
 
+// ruleSet holds the column rules that apply to one scope.
+type ruleSet struct {
+	order []int                 // scrub columns ascending, for deterministic generation
+	cols  map[int]string        // 0-based column -> scrub type
+	fmts  map[int][]formatToken // 0-based column -> output format (date types only)
+}
+
+func newRuleSet() ruleSet {
+	return ruleSet{cols: map[int]string{}, fmts: map[int][]formatToken{}}
+}
+
+// set adds or replaces the rule for a 0-based column; call finish afterwards.
+func (r *ruleSet) set(col int, typ string, format []formatToken) {
+	r.cols[col] = typ
+	if format != nil {
+		r.fmts[col] = format
+	} else {
+		delete(r.fmts, col)
+	}
+}
+
+// finish recomputes the ascending column order.
+func (r *ruleSet) finish() {
+	r.order = r.order[:0]
+	for c := range r.cols {
+		r.order = append(r.order, c)
+	}
+	slices.Sort(r.order)
+}
+
+func (r ruleSet) clone() ruleSet {
+	c := newRuleSet()
+	maps.Copy(c.cols, r.cols)
+	maps.Copy(c.fmts, r.fmts)
+	c.finish()
+	return c
+}
+
+// scopedRules are the rules written with one raw sheet ref.
+type scopedRules struct {
+	ref   string
+	rules ruleSet
+}
+
 // Scrubber replaces values in chosen columns with consistent fake data.
+// Rules without a sheet ref apply to every sheet; a sheet-scoped rule
+// overrides the global rule for the same column on that sheet.
 type Scrubber struct {
 	// OnlyFilled leaves cells that are empty or hold only spaces and tabs
 	// unchanged. When false, only a literal "" is skipped.
 	OnlyFilled bool
 
-	faker *gofakeit.Faker
-	order []int                           // scrub columns ascending, for deterministic generation
-	cols  map[int]string                  // 0-based column -> scrub type
-	fmts  map[int][]formatToken           // 0-based column -> output format (date types only)
-	cache map[string]map[string]string    // scrub type -> original -> fake
-	times map[string]map[string]time.Time // date type -> original -> fake time
+	ruleSet                     // global rules
+	scoped  []scopedRules       // rules by raw sheet ref, in first-seen order
+	sheets  map[string]*ruleSet // sheet name -> global rules merged with scoped ones (see Bind)
+	faker   *gofakeit.Faker
+	cache   map[string]map[string]string    // scrub type -> original -> fake
+	times   map[string]map[string]time.Time // date type -> original -> fake time
 }
 
-// New parses "<col>=<type>[:<format>]" specs (1-based columns); a value may
-// hold several specs separated by commas. Only date types take a format (see
-// parseFormat). A nil seed picks a random one. With no specs the result leaves
-// every row unchanged.
+// New parses "[<sheetref>!]<col>=<type>[:<format>]" specs (1-based columns); a
+// value may hold several specs separated by commas. A sheet ref is a sheet name
+// or 1-based index; it is stored as written and resolved later by Bind. Only
+// date types take a format (see parseFormat). A nil seed picks a random one.
+// With no specs the result leaves every row unchanged.
 func New(specs []string, seed *int64) (*Scrubber, error) {
-	cols := map[int]string{}
-	fmts := map[int][]formatToken{}
-	for _, spec := range splitSpecs(specs) {
-		colText, typ, ok := strings.Cut(spec, "=")
-		if !ok {
-			return nil, fmt.Errorf("invalid --scrub %q: want <col>=<type>[:<format>]", spec)
-		}
-		col, err := strconv.Atoi(strings.TrimSpace(colText))
-		if err != nil {
-			return nil, fmt.Errorf("invalid --scrub %q: column %q is not an integer", spec, colText)
-		}
-		if col < 1 {
-			return nil, fmt.Errorf("invalid --scrub %q: column must be >= 1", spec)
-		}
-		typ, format, hasFormat := strings.Cut(typ, ":")
-		typ = strings.TrimSpace(typ)
-		if !isKnownType(typ) {
-			return nil, fmt.Errorf("invalid --scrub %q: unknown type %q (available: %s)", spec, typ, strings.Join(TypeNames(), ", "))
-		}
-		if _, dup := cols[col-1]; dup {
-			return nil, fmt.Errorf("invalid --scrub %q: column %d given more than once", spec, col)
-		}
-		if hasFormat {
-			tokens, err := parseTypeFormat(typ, format)
-			if err != nil {
-				return nil, fmt.Errorf("invalid --scrub %q: %w", spec, err)
-			}
-			fmts[col-1] = tokens
-		}
-		cols[col-1] = typ
-	}
-	order := make([]int, 0, len(cols))
-	for c := range cols {
-		order = append(order, c)
-	}
-	slices.Sort(order)
-	var s uint64
-	if seed != nil {
-		s = uint64(*seed) //nolint:gosec // reinterpreting the int64 seed bits is intended
-	} else {
-		s = uint64(time.Now().UnixNano())
-	}
-	return &Scrubber{
-		faker: newFaker(s), order: order, cols: cols, fmts: fmts,
+	s := &Scrubber{
+		ruleSet: newRuleSet(), sheets: map[string]*ruleSet{},
 		cache: map[string]map[string]string{}, times: map[string]map[string]time.Time{},
-	}, nil
+	}
+	for _, spec := range splitSpecs(specs) {
+		ref, col, typ, format, err := parseSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		rules := &s.ruleSet
+		if ref != "" {
+			rules = s.scopedFor(ref)
+		}
+		if _, dup := rules.cols[col]; dup {
+			return nil, fmt.Errorf("invalid --scrub %q: column %d given more than once", spec, col+1)
+		}
+		rules.set(col, typ, format)
+	}
+	s.finish()
+	for i := range s.scoped {
+		s.scoped[i].rules.finish()
+	}
+	var seedBits uint64
+	if seed != nil {
+		seedBits = uint64(*seed) //nolint:gosec // reinterpreting the int64 seed bits is intended
+	} else {
+		seedBits = uint64(time.Now().UnixNano())
+	}
+	s.faker = newFaker(seedBits)
+	return s, nil
+}
+
+func (s *Scrubber) scopedFor(ref string) *ruleSet {
+	for i := range s.scoped {
+		if s.scoped[i].ref == ref {
+			return &s.scoped[i].rules
+		}
+	}
+	s.scoped = append(s.scoped, scopedRules{ref: ref, rules: newRuleSet()})
+	return &s.scoped[len(s.scoped)-1].rules
+}
+
+// parseSpec parses one "[<sheetref>!]<col>=<type>[:<format>]" spec into its
+// raw sheet ref ("" when global), 0-based column, type and optional format.
+func parseSpec(spec string) (ref string, col int, typ string, format []formatToken, err error) {
+	body := spec
+	if !globalSpec.MatchString(spec) {
+		if all := scopeBoundary.FindAllStringSubmatchIndex(spec, -1); len(all) > 0 {
+			last := all[len(all)-1]
+			ref, body = strings.TrimSpace(spec[:last[0]]), spec[last[0]+1:]
+			if ref == "" {
+				return "", 0, "", nil, fmt.Errorf("invalid --scrub %q: empty sheet reference", spec)
+			}
+		}
+	}
+	colText, typeText, ok := strings.Cut(body, "=")
+	if !ok {
+		return "", 0, "", nil, fmt.Errorf("invalid --scrub %q: want [<sheet>!]<col>=<type>[:<format>]", spec)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(colText))
+	if err != nil {
+		return "", 0, "", nil, fmt.Errorf("invalid --scrub %q: column %q is not an integer", spec, colText)
+	}
+	if n < 1 {
+		return "", 0, "", nil, fmt.Errorf("invalid --scrub %q: column must be >= 1", spec)
+	}
+	typeText, formatText, hasFormat := strings.Cut(typeText, ":")
+	typ = strings.TrimSpace(typeText)
+	if !isKnownType(typ) {
+		return "", 0, "", nil, fmt.Errorf("invalid --scrub %q: unknown type %q (available: %s)", spec, typ, strings.Join(TypeNames(), ", "))
+	}
+	if hasFormat {
+		if format, err = parseTypeFormat(typ, formatText); err != nil {
+			return "", 0, "", nil, fmt.Errorf("invalid --scrub %q: %w", spec, err)
+		}
+	}
+	return ref, n - 1, typ, format, nil
+}
+
+// Refs returns the distinct raw sheet refs used by scoped rules.
+func (s *Scrubber) Refs() []string {
+	refs := make([]string, len(s.scoped))
+	for i, sc := range s.scoped {
+		refs[i] = sc.ref
+	}
+	return refs
+}
+
+// Bind records which sheet each raw ref (see Refs) names and merges the
+// scoped rules over the global ones for those sheets. It fails when two refs
+// resolve to the same sheet and both set one column.
+func (s *Scrubber) Bind(resolved map[string]string) error {
+	owner := map[string]map[int]string{} // sheet -> column -> raw ref that set it
+	for _, sc := range s.scoped {
+		sheet, ok := resolved[sc.ref]
+		if !ok {
+			return fmt.Errorf("sheet reference %q was not resolved", sc.ref)
+		}
+		merged := s.sheets[sheet]
+		if merged == nil {
+			c := s.clone()
+			merged = &c
+			s.sheets[sheet] = merged
+			owner[sheet] = map[int]string{}
+		}
+		for _, col := range sc.rules.order {
+			if prev, dup := owner[sheet][col]; dup {
+				return fmt.Errorf("invalid --scrub: column %d of sheet %q given more than once (%q and %q)", col+1, sheet, prev, sc.ref)
+			}
+			owner[sheet][col] = sc.ref
+			merged.set(col, sc.rules.cols[col], sc.rules.fmts[col])
+		}
+		merged.finish()
+	}
+	return nil
 }
 
 // newFaker builds the same PCG-backed faker as gofakeit.New, but without its
@@ -165,18 +291,23 @@ func TypeNames() []string {
 	return names
 }
 
-// Apply scrubs the configured columns of rows in place. When skipFirst is
+// Apply scrubs the columns configured for sheet in rows, in place. Sheets
+// with scoped rules must have been set up with Bind. When skipFirst is
 // true the first row (the header) is left untouched. Empty cells and columns
 // beyond a row's width are left alone, as are space- or tab-only cells when
 // OnlyFilled is set.
-func (s *Scrubber) Apply(rows [][]string, skipFirst bool) {
+func (s *Scrubber) Apply(sheet string, rows [][]string, skipFirst bool) {
+	rules := &s.ruleSet
+	if merged, ok := s.sheets[sheet]; ok {
+		rules = merged
+	}
 	for i, row := range rows {
 		if skipFirst && i == 0 {
 			continue
 		}
-		for _, col := range s.order {
+		for _, col := range rules.order {
 			if col < len(row) && s.shouldScrub(row[col]) {
-				row[col] = s.fake(col, row[col])
+				row[col] = s.fake(rules, col, row[col])
 			}
 		}
 	}
@@ -189,11 +320,11 @@ func (s *Scrubber) shouldScrub(cell string) bool {
 	return cell != ""
 }
 
-func (s *Scrubber) fake(col int, original string) string {
-	typ := s.cols[col]
+func (s *Scrubber) fake(rules *ruleSet, col int, original string) string {
+	typ := rules.cols[col]
 	if layout, isDate := dateLayouts[typ]; isDate {
 		t := s.fakeTime(typ, original)
-		if tokens := s.fmts[col]; tokens != nil {
+		if tokens := rules.fmts[col]; tokens != nil {
 			return renderFormat(tokens, t)
 		}
 		return t.Format(layout)

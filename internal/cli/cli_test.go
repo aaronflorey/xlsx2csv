@@ -188,3 +188,49 @@ func TestOnlyFilledEndToEnd(t *testing.T) {
 		t.Errorf("env: lines = %q", lines)
 	}
 }
+
+func TestSheetScopedScrubAndSheetNameEndToEnd(t *testing.T) {
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetName("Sheet1", "People"))
+	_, err := f.NewSheet("Orders")
+	must(t, err)
+	for _, s := range []string{"People", "Orders"} {
+		must(t, f.SetSheetRow(s, "A1", &[]any{"Ann", "ann@x.com"}))
+	}
+	path := filepath.Join(t.TempDir(), "book.xlsx")
+	must(t, f.SaveAs(path))
+
+	out := t.TempDir()
+	var stdout strings.Builder
+	cmd := NewRootCmd("test")
+	cmd.SetArgs([]string{"--scrub", "Orders!1=name", "--scrub", "2!2=email", "--sheet-name", "People!ppl", "--sheet-name", "2!orders.csv", "--seed", "1", "-o", out, path})
+	cmd.SetOut(&stdout)
+	must(t, cmd.Execute())
+	if want := filepath.Join(out, "ppl.csv") + "\n" + filepath.Join(out, "orders.csv") + "\n"; stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(out, "ppl.csv"))); got != "Ann,ann@x.com" {
+		t.Errorf("People should be untouched, got %q", got)
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(out, "orders.csv"))); strings.HasPrefix(got, "Ann,") || strings.Contains(got, "ann@x.com") {
+		t.Errorf("Orders should be scrubbed, got %q", got)
+	}
+}
+
+func TestSheetNameFromEnvironment(t *testing.T) {
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetCellValue("Sheet1", "A1", "x"))
+	path := filepath.Join(t.TempDir(), "book.xlsx")
+	must(t, f.SaveAs(path))
+	t.Setenv("XLSX2CSV_SHEET_NAME", "renamed")
+	out := t.TempDir()
+	cmd := NewRootCmd("test")
+	cmd.SetArgs([]string{"-o", out, path})
+	cmd.SetOut(&strings.Builder{})
+	must(t, cmd.Execute())
+	if got := readFile(t, filepath.Join(out, "renamed.csv")); got != "x\n" {
+		t.Errorf("renamed.csv = %q", got)
+	}
+}

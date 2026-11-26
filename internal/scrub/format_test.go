@@ -50,7 +50,7 @@ func TestFormatErrors(t *testing.T) {
 func TestFormatAppliedWithoutChangingFake(t *testing.T) {
 	apply := func(spec ...string) []string {
 		row := []string{"Ann Lee", "Ann Lee"}
-		mustScrubber(t, 42, spec...).Apply([][]string{row}, false)
+		mustScrubber(t, 42, spec...).Apply("", [][]string{row}, false)
 		return row
 	}
 	// No format: unchanged from before formats existed (one spec per run so
@@ -80,7 +80,7 @@ func TestFormatCommaSplitting(t *testing.T) {
 		t.Errorf("cols = %v", s.cols)
 	}
 	rows := [][]string{{"x", "y"}}
-	s.Apply(rows, false)
+	s.Apply("", rows, false)
 	if rows[0][0] != "May 20, 1978" {
 		t.Errorf("date = %q", rows[0][0])
 	}
