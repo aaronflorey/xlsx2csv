@@ -156,10 +156,26 @@ func TestRowsFitToLastDataColumn(t *testing.T) {
 			must(t, f.SetSheetRow(s, "A1", &[]any{"a", nil, "c", nil}))
 			must(t, f.SetSheetRow(s, "A2", &[]any{"d", nil, "f", nil}))
 		}, "a,,c\nd,,f\n"},
-		{"whitespace cell counts as data", func(f *excelize.File, s string) {
+		{"whitespace-only trailing column dropped", func(f *excelize.File, s string) {
 			must(t, f.SetSheetRow(s, "A1", &[]any{"a", " "}))
 			must(t, f.SetSheetRow(s, "A2", &[]any{"b"}))
-		}, "a,\" \"\nb,\n"},
+		}, "a\nb\n"},
+		{"tab-only trailing column dropped", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", "\t"}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"b", "\t"}))
+		}, "a\nb\n"},
+		{"non-breaking-space-only trailing column dropped", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", "\u00a0"}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"b", "\u00a0"}))
+		}, "a\nb\n"},
+		{"whitespace header with data below kept", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", " "}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"b", "x"}))
+		}, "a,\" \"\nb,x\n"},
+		{"whitespace values in kept column preserved", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", " x ", " "}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"b", " ", "\t"}))
+		}, "a,\" x \"\nb,\" \"\n"},
 		{"fully empty sheet", func(f *excelize.File, s string) {
 			must(t, f.SetSheetDimension(s, "A1:C3"))
 		}, ""},

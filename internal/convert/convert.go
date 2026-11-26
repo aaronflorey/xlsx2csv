@@ -279,14 +279,16 @@ func uniqueName(name string, used map[string]bool) string {
 // fitRows makes every row exactly as wide as the last column holding a
 // non-empty cell in any row, in place. It runs on raw values, before scrubbing,
 // so formatted-but-empty columns that widen the sheet's dimension are dropped
-// while an empty column followed by data is kept. Only "" is empty; a cell with
-// whitespace is data. GetRows already trims trailing empty cells per row, so
-// shorter rows are padded and any longer ones cut back to the width.
+// while an empty column followed by data is kept. A cell is empty if it is ""
+// or only whitespace (unicode.IsSpace, which includes tab and U+00A0); cells
+// in the kept columns are left untouched. GetRows already trims trailing empty
+// cells per row, so shorter rows are padded and longer ones cut back to the
+// width.
 func fitRows(rows [][]string) {
 	width := 0
 	for _, r := range rows {
 		for i := len(r); i > width; i-- {
-			if r[i-1] != "" {
+			if strings.TrimSpace(r[i-1]) != "" {
 				width = i
 				break
 			}
