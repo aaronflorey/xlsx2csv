@@ -72,11 +72,7 @@ func Convert(path string, opts Options) (written []string, err error) {
 		if err != nil {
 			return written, fmt.Errorf("read sheet %q: %w", sheet, err)
 		}
-		dim, err := f.GetSheetDimension(sheet)
-		if err != nil {
-			return written, fmt.Errorf("read dimension of sheet %q: %w", sheet, err)
-		}
-		padRows(rows, dimensionWidth(dim))
+		fitRows(rows)
 		if opts.Scrubber != nil {
 			opts.Scrubber.Apply(sheet, rows, opts.SkipFirst)
 		}
@@ -280,30 +276,26 @@ func uniqueName(name string, used map[string]bool) string {
 	return candidate
 }
 
-// dimensionWidth returns the column count of a sheet dimension such as
-// "A1:F20", or 0 when it is empty, a single cell, or unparsable.
-func dimensionWidth(dim string) int {
-	_, end, found := strings.Cut(dim, ":")
-	if !found {
-		return 0
-	}
-	col, _, err := excelize.CellNameToCoordinates(end)
-	if err != nil {
-		return 0
-	}
-	return col
-}
-
-// padRows extends every row in place with empty fields to the larger of
-// minWidth and the longest row. GetRows trims trailing empty cells, so rows
-// would otherwise have differing field counts.
-func padRows(rows [][]string, minWidth int) {
-	width := minWidth
+// fitRows makes every row exactly as wide as the last column holding a
+// non-empty cell in any row, in place. It runs on raw values, before scrubbing,
+// so formatted-but-empty columns that widen the sheet's dimension are dropped
+// while an empty column followed by data is kept. Only "" is empty; a cell with
+// whitespace is data. GetRows already trims trailing empty cells per row, so
+// shorter rows are padded and any longer ones cut back to the width.
+func fitRows(rows [][]string) {
+	width := 0
 	for _, r := range rows {
-		width = max(width, len(r))
+		for i := len(r); i > width; i-- {
+			if r[i-1] != "" {
+				width = i
+				break
+			}
+		}
 	}
 	for i, r := range rows {
-		if len(r) < width {
+		if len(r) > width {
+			rows[i] = r[:width]
+		} else if len(r) < width {
 			rows[i] = append(r, make([]string, width-len(r))...)
 		}
 	}
@@ -322,7 +314,6 @@ func writeCSV(path string, rows [][]string, delim rune) (err error) {
 	w := csv.NewWriter(file)
 	w.Comma = delim
 	w.UseCRLF = false
-	// Rows may have different lengths: GetRows trims trailing empty cells.
 	if err := w.WriteAll(rows); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}

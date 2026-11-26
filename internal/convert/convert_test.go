@@ -126,7 +126,7 @@ func convertSheet(t *testing.T, build func(f *excelize.File, sheet string)) stri
 	return readFile(t, filepath.Join(dir, "w_Sheet1.csv"))
 }
 
-func TestRowsPaddedToSheetWidth(t *testing.T) {
+func TestRowsFitToLastDataColumn(t *testing.T) {
 	tests := []struct {
 		name  string
 		build func(f *excelize.File, s string)
@@ -136,25 +136,40 @@ func TestRowsPaddedToSheetWidth(t *testing.T) {
 			must(t, f.SetSheetRow(s, "A1", &[]any{"a", nil, "c"}))
 			must(t, f.SetSheetRow(s, "A2", &[]any{"x"}))
 		}, "a,,c\nx,,\n"},
-		{"styled empty trailing column", func(f *excelize.File, s string) {
+		{"styled empty trailing columns dropped", func(f *excelize.File, s string) {
 			must(t, f.SetSheetRow(s, "A1", &[]any{"a", "b"}))
 			must(t, f.SetSheetRow(s, "A2", &[]any{"c", "d"}))
 			style, err := f.NewStyle(&excelize.Style{Font: &excelize.Font{Bold: true}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			must(t, f.SetCellStyle(s, "C1", "C2", style))
+			must(t, f.SetCellStyle(s, "C1", "D2", style))
 			// excelize does not maintain the dimension; declare it as Excel would.
-			must(t, f.SetSheetDimension(s, "A1:C2"))
-		}, "a,b,\nc,d,\n"},
+			must(t, f.SetSheetDimension(s, "A1:D2"))
+		}, "a,b\nc,d\n"},
+		{"empty header but data below in last column kept", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", "b", nil}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"c", "d", "e"}))
+			must(t, f.SetSheetDimension(s, "A1:E2"))
+		}, "a,b,\nc,d,e\n"},
+		{"empty middle column kept", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", nil, "c", nil}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"d", nil, "f", nil}))
+		}, "a,,c\nd,,f\n"},
+		{"whitespace cell counts as data", func(f *excelize.File, s string) {
+			must(t, f.SetSheetRow(s, "A1", &[]any{"a", " "}))
+			must(t, f.SetSheetRow(s, "A2", &[]any{"b"}))
+		}, "a,\" \"\nb,\n"},
+		{"fully empty sheet", func(f *excelize.File, s string) {
+			must(t, f.SetSheetDimension(s, "A1:C3"))
+		}, ""},
 		{"empty row in the middle", func(f *excelize.File, s string) {
 			must(t, f.SetSheetRow(s, "A1", &[]any{"a", "b", "c"}))
 			must(t, f.SetSheetRow(s, "A3", &[]any{nil, nil, nil, "d"}))
 		}, "a,b,c,\n,,,\n,,,d\n"},
-		{"dimension unusable falls back to longest row", func(f *excelize.File, s string) {
+		{"ragged rows padded to the longest row", func(f *excelize.File, s string) {
 			must(t, f.SetSheetRow(s, "A1", &[]any{"a"}))
 			must(t, f.SetSheetRow(s, "A2", &[]any{"b", "c"}))
-			must(t, f.SetSheetDimension(s, "A1"))
 		}, "a,\nb,c\n"},
 	}
 	for _, tc := range tests {
@@ -163,14 +178,6 @@ func TestRowsPaddedToSheetWidth(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestDimensionWidth(t *testing.T) {
-	for dim, want := range map[string]int{"A1:F20": 6, "B2:AA3": 27, "A1": 0, "": 0, "A1:??": 0} {
-		if got := dimensionWidth(dim); got != want {
-			t.Errorf("dimensionWidth(%q) = %d, want %d", dim, got, want)
-		}
 	}
 }
 

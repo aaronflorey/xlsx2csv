@@ -28,8 +28,12 @@ the password, which keeps it out of your shell history:
 
     XLSX2CSV_PASSWORD=secret xlsx2csv -o out report.xlsx
 
-Rows are padded with empty fields to the sheet's width, so every row of a CSV has
-the same number of fields.
+Trailing columns that are empty in every row (header included) are dropped, so
+formatting-only columns Excel adds past your data do not reach the CSV. An empty
+column followed by a column with data is kept. Rows are then padded with empty
+fields to the last column that holds data, so every row of a CSV has the same
+number of fields. Only a cell with no value counts as empty; a cell holding just a
+space is data.
 
 ## Naming output files
 
