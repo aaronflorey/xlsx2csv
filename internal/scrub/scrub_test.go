@@ -377,3 +377,24 @@ func TestHeaderRuleErrorsAndSheetOverride(t *testing.T) {
 		t.Errorf("sheet rule should disable the global one, got %v", got[1])
 	}
 }
+
+func TestBoundsStep(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	tests := []struct {
+		name string
+		step Step
+		in   map[string]string
+	}{
+		{"min 100", Bounds(f(100), nil, false), map[string]string{"150": "150", "99": "", "abc": "", " 100 ": " 100 "}}, //nolint:gocritic // whitespace key is intentional: tests trimming
+		{"max 10", Bounds(nil, f(10), false), map[string]string{"10": "10", "10.5": "", "x": ""}},
+		{"clamp 0-9.5", Bounds(f(0), f(9.5), true), map[string]string{"-3": "0", "12": "9.5", "4": "4", "x": ""}},
+	}
+	s := mustScrubber(t, 1)
+	for _, tc := range tests {
+		for in, want := range tc.in {
+			if got := tc.step.apply(s, in); got != want {
+				t.Errorf("%s: %q -> %q, want %q", tc.name, in, got, want)
+			}
+		}
+	}
+}

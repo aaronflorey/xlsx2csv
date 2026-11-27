@@ -76,6 +76,12 @@ type fakeSpec struct {
 	Format *string `pkl:"format"`
 }
 
+type boundsSpec struct {
+	Min   *float64 `pkl:"min"`
+	Max   *float64 `pkl:"max"`
+	Clamp bool     `pkl:"clamp"`
+}
+
 var registerOnce sync.Once
 
 // Load evaluates the Pkl config at path with the pkl binary and returns its
@@ -110,6 +116,7 @@ func evaluate(ctx context.Context, abs string, over Overrides) (*configSpec, err
 		pkl.RegisterMappingFor[replaceSpec]("xlsx2csv.Config#Replace")
 		pkl.RegisterMappingFor[regexSpec]("xlsx2csv.Config#RegexReplace")
 		pkl.RegisterMappingFor[fakeSpec]("xlsx2csv.Config#Fake")
+		pkl.RegisterMappingFor[boundsSpec]("xlsx2csv.Config#Bounds")
 	})
 	props := map[string]string{}
 	var src strings.Builder
@@ -216,6 +223,8 @@ func buildSteps(list []any) ([]scrub.Step, error) {
 			steps[i], err = scrub.RegexReplace(s.Pattern, s.Replacement)
 		case fakeSpec:
 			steps[i], err = scrub.Fake(s.Kind, s.Format)
+		case boundsSpec:
+			steps[i] = scrub.Bounds(s.Min, s.Max, s.Clamp)
 		default:
 			err = fmt.Errorf("unsupported step %T", item)
 		}

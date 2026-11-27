@@ -39,6 +39,17 @@ files {
 
 Use `steps.replace(find, replacement)`, `steps.regex(pattern, replacement)` and `steps.fake(kind)` inside a column's block; they must be imported from `xlsx2csv:/steps.pkl`. A date format goes on the step: `(steps.fake("date")) { format = "%d/%m/%Y" }`.
 
+Shortcuts built on `regex`:
+
+- `steps.empty()` blanks the cell. ``steps.`null`()`` is the same (backticks needed: `null` is a pkl keyword); CSV has no null, so it writes an empty field.
+- `steps.extract(pattern)` keeps the first capture group of `pattern` (which must contain one) and leaves cells that don't match unchanged: `steps.extract(#"(\d{4})"#)` turns `abc 2024 x` into `2024`.
+
+Numeric helpers (bounds are inclusive; cells are parsed as plain numbers, so `1,200` or `$5` count as not numbers):
+
+- `steps.min(x)` empties cells that are not numbers or are below `x`; other cells stay as written: `steps.min(100)`.
+- `steps.max(x)` empties cells that are not numbers or are above `x`: `steps.max(10)`.
+- `steps.clamp(lo, hi)` empties non-numbers and moves out-of-range numbers to the nearest bound (`lo` must not exceed `hi`): `steps.clamp(0, 9.5)` turns `12` into `9.5`.
+
 ## Settings
 
 Top-level settings are defaults that every entry in `files` inherits unless it sets its own.

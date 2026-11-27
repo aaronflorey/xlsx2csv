@@ -159,6 +159,61 @@ func TestLoadExampleLikeConfig(t *testing.T) {
 	}
 }
 
+func TestEmptyNullExtractHelpers(t *testing.T) {
+	out, err := run(t, `
+outputDir = "out"
+skipHeader = true
+files {
+  new {
+    input = "a.xlsx"
+    select { "Customers" }
+    columns {
+      [1] { steps.extract(#"(\d{4})"#) }
+      [2] { steps.empty() }
+      [3] { steps.extract(#"(\d{4})"#) }
+    }
+  }
+  new {
+    input = "b.xlsx"
+    columns { [2] { steps.`+"`null`"+`() } }
+  }
+}
+`, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Non-matching "Ann" is unchanged, the email is emptied, the phone becomes its first 4-digit run.
+	if want := "Name,Email,Phone\nAnn,,1234\nBob,,0199\n"; out["out/a_Customers.csv"] != want {
+		t.Errorf("customers = %q, want %q", out["out/a_Customers.csv"], want)
+	}
+	if want := "Name,Note\nAnn,\n"; out["out/b_Legacy.csv"] != want {
+		t.Errorf("legacy = %q, want %q", out["out/b_Legacy.csv"], want)
+	}
+}
+
+func TestMinMaxClampHelpers(t *testing.T) {
+	out, err := run(t, `
+outputDir = "out"
+skipHeader = true
+files { new {
+  input = "a.xlsx"
+  select { "Customers" }
+  columns {
+    [1] { steps.min(100) }
+    [2] { steps.max(9.5) }
+    [3] { steps.clamp(0, 9.5) }
+  }
+} }
+`, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every Customers value is non-numeric, so each column empties.
+	if want := "Name,Email,Phone\n,,\n,,\n"; out["out/a_Customers.csv"] != want {
+		t.Errorf("customers = %q, want %q", out["out/a_Customers.csv"], want)
+	}
+}
+
 func TestOverridesReplaceTopLevelValues(t *testing.T) {
 	dir := t.TempDir()
 	seed := int64(7)
@@ -191,6 +246,7 @@ select { "Customers" }
 		"sheet zero":     {file(`sheets { [0] { fileName = "x" } }`), "sheet index must be >= 1"},
 		"unknown header": {file(`columns { ["Nope"] { steps.replace("a", "b") } }`), `no column has the header "Nope"`},
 		"name and index": {file(`columns { ["Name"] { steps.replace("a", "b") } [1] { steps.replace("a", "c") } }`), "same column"},
+		"clamp reversed": {file(`columns { [1] { steps.clamp(5, 1) } }`), "min"},
 		"unknown sheet":  {file(`sheets { ["Nope"] { fileName = "x" } }`), `unknown sheet "Nope"`},
 	}
 	for name, tc := range tests {

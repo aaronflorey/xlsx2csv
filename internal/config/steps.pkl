@@ -10,4 +10,28 @@ function regex(match: String, to: String): Config.RegexReplace = new {
   replacement = to
 }
 
+/// Replaces the whole cell with an empty value.
+function empty(): Config.RegexReplace = regex("(?s)^.*$", "")
+
+/// Same as `empty()`: CSV has no null, so this writes an empty field.
+function `null`(): Config.RegexReplace = empty()
+
+/// Replaces the cell with the first capture group of `pattern`, which must contain
+/// one; cells that do not match stay unchanged.
+function extract(pattern: String): Config.RegexReplace =
+  regex("(?s)^.*?(?:" + pattern + ").*$", "${1}")
+
 function fake(what: Config.FakeKind): Config.Fake = new { kind = what }
+
+/// Empties cells that are not numbers or are below `x`; others stay as written.
+function min(x: Number): Config.Bounds = new { min = x.toFloat() }
+
+/// Empties cells that are not numbers or are above `x`; others stay as written.
+function max(x: Number): Config.Bounds = new { max = x.toFloat() }
+
+/// Empties non-numbers and moves out-of-range numbers to the nearest of `lo`/`hi`.
+function clamp(lo: Number, hi: Number): Config.Bounds = new {
+  min = lo.toFloat()
+  max = hi.toFloat()
+  clamp = true
+}

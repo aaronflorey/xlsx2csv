@@ -88,6 +88,15 @@ class RegexReplace extends Step {
   replacement: String
 }
 
+/// Numeric bounds, inclusive. Cells that are not numbers become empty.
+/// Without [clamp], cells below [min] or above [max] become empty; with it,
+/// they are set to the nearest bound (both bounds required).
+class Bounds extends Step {
+  min: Float(max == null || this <= max)?
+  max: Float?
+  clamp: Boolean(min != null || max != null, !this || (min != null && max != null)) = false
+}
+
 /// Replace the value with fake data (same generators as `--scrub`).
 class Fake extends Step {
   kind: FakeKind

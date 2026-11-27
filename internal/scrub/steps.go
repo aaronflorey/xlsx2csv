@@ -3,6 +3,7 @@ package scrub
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -70,3 +71,32 @@ func RegexReplace(pattern, replacement string) (Step, error) {
 	}
 	return regexStep{re, replacement}, nil
 }
+
+type boundsStep struct {
+	min, max *float64
+	clamp    bool
+}
+
+func (b boundsStep) apply(_ *Scrubber, in string) string {
+	v, err := strconv.ParseFloat(strings.TrimSpace(in), 64)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case b.min != nil && v < *b.min:
+		v = *b.min
+	case b.max != nil && v > *b.max:
+		v = *b.max
+	default:
+		return in
+	}
+	if !b.clamp {
+		return ""
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// Bounds returns a step that checks a numeric cell against inclusive bounds
+// (nil means unbounded). Non-numbers become empty; out-of-range numbers become
+// empty, or the nearest bound when clamp is set.
+func Bounds(lo, hi *float64, clamp bool) Step { return boundsStep{lo, hi, clamp} }
