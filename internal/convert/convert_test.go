@@ -362,3 +362,67 @@ func TestResolveRef(t *testing.T) {
 		}
 	}
 }
+
+func TestSheetEdits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "book.xlsx")
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetName("Sheet1", "S"))
+	must(t, f.SetSheetRow("S", "A1", &[]any{"junk", "junk", "wide"}))
+	must(t, f.SetSheetRow("S", "A2", &[]any{"id", "name"}))
+	must(t, f.SetSheetRow("S", "A3", &[]any{"1", "Ann"}))
+	must(t, f.SetSheetRow("S", "A4", &[]any{"2", "Bob"}))
+	must(t, f.SaveAs(path))
+
+	tests := []struct {
+		name string
+		edit SheetEdit
+		want string
+	}{
+		// Row 1 is the only wide one, so dropping it narrows the output;
+		// indices are original rows, so rows 1 and 4 go and "name" is renamed
+		// by its pre-rename text.
+		{
+			"skip and delete union",
+			SheetEdit{SkipRows: 1, DeleteRows: []int{1, 4}, Headers: []HeaderText{
+				{Column: scrub.Column{Header: "name"}, Text: "who"}, {Column: scrub.Column{Index: 1}, Text: "key"},
+			}},
+			"key,who\n1,Ann\n",
+		},
+		{"everything removed", SheetEdit{SkipRows: 9}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			_, err := Convert(path, Options{OutputDir: out, Delimiter: ',', SheetEdits: map[string]SheetEdit{"1": tc.edit}})
+			must(t, err)
+			got, _ := os.ReadFile(filepath.Join(out, "book_S.csv")) //nolint:gosec // test file
+			if string(got) != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("rename runs after scrub", func(t *testing.T) {
+		out := t.TempDir()
+		sc := scrubber(t, "2=word")
+		_, err := Convert(path, Options{OutputDir: out, Delimiter: ',', Scrubber: sc, SheetEdits: map[string]SheetEdit{
+			"S": {SkipRows: 1, Headers: []HeaderText{{Column: scrub.Column{Index: 2}, Text: "who"}}},
+		}})
+		must(t, err)
+		header := strings.SplitN(readFile(t, filepath.Join(out, "book_S.csv")), "\n", 2)[0]
+		if header != "id,who" {
+			t.Errorf("header = %q, want renamed after scrubbing", header)
+		}
+	})
+
+	t.Run("unknown header errors", func(t *testing.T) {
+		_, err := Convert(path, Options{OutputDir: t.TempDir(), Delimiter: ',', SheetEdits: map[string]SheetEdit{
+			"S": {Headers: []HeaderText{{Column: scrub.Column{Header: "name"}, Text: "x"}}},
+		}})
+		if err == nil || !strings.Contains(err.Error(), `no column has the header "name"`) {
+			t.Errorf("err = %v", err)
+		}
+	})
+}

@@ -42,6 +42,9 @@ typealias SheetRef = String(!isEmpty) | Int(isPositive)
 /// A 1-based column index, or a header name matched against row 1.
 typealias ColumnRef = Int(isPositive) | String(!isEmpty)
 
+/// A 1-based row number.
+typealias RowNumber = Int(this > 0)
+
 /// Ordered steps applied to every cell in a column.
 typealias Steps = Listing<Step>
 
@@ -71,6 +74,16 @@ class Sheet {
   fileName: String(!contains("/") && !contains("\\"))?
 
   columns: Mapping<ColumnRef, Steps>
+
+  /// Drop the first N rows of the sheet.
+  skipRows: Int(this >= 0) = 0
+
+  /// Delete these rows. Row numbers are 1-based, as in Excel, and count the
+  /// sheet's original rows regardless of [skipRows].
+  deleteRows: (RowNumber | Listing<RowNumber>)?
+
+  /// New header text by column; a name matches the header before renaming.
+  headers: Mapping<ColumnRef, String>
 }
 
 abstract class Step

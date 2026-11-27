@@ -70,7 +70,7 @@ Each `File` also takes:
 | `input` | Workbook path (required) |
 | `select` | Sheets to export, each a name or 1-based index; empty means all |
 | `columns` | Steps for every exported sheet, keyed by 1-based column index or header name |
-| `sheets` | Per-sheet settings keyed by sheet name or 1-based index: `fileName` (`.csv` is added when missing; no `/`, `\` or `!`) and `columns` |
+| `sheets` | Per-sheet settings keyed by sheet name or 1-based index: `fileName` (`.csv` is added when missing; no `/`, `\` or `!`), `columns`, `skipRows`, `deleteRows` and `headers` (see [Header rows](#header-rows) and [Removing rows](#removing-rows)) |
 
 Relative `input` and `outputDir` paths resolve against the config file's directory, so the config works from any working directory. This also holds for paths read from the environment: with `BIRTHS_INPUT=../data/births.xlsx`, `input = read("env:BIRTHS_INPUT")` is taken relative to the config file, not to where you run xlsx2csv. `read("env:NAME")` fails if the variable is unset; `read?("env:NAME")` gives `null` instead.
 
@@ -78,16 +78,41 @@ Relative `input` and `outputDir` paths resolve against the config file's directo
 
 A sheet without a `fileName` is written to `<input-basename>_<sheet-name>.csv` in `outputDir`, the same as without `--config`. Characters that are invalid in file names become `_`, and a clash gets `_2`, `_3`, ... The file names are not configurable per workbook in any other way.
 
+### Removing rows
+
+Per-sheet settings, with no file-level default. Row numbers are 1-based and count the sheet's original rows, as Excel shows them.
+
+- `skipRows = 2` drops the first two rows.
+- `deleteRows = 5` deletes row 5; `deleteRows = new Listing { 1; 3; 7 }` deletes rows 1, 3 and 7. Rows past the end of the sheet are ignored.
+
+The two combine: a row is dropped if either removes it. The first row that remains is the header row for everything below, and a sheet with no rows left writes an empty file.
+
 ### Header rows
 
-xlsx2csv has no setting to rename, replace or add header cells; row 1 is written as it is in the workbook. `skipHeader = true` only stops column steps from changing it. To change header text, edit the workbook or post-process the CSV.
+The header row is the first row left after `skipRows` and `deleteRows`. `skipHeader = true` stops column steps from changing it, and header names in `columns` match its text.
+
+`headers` replaces header cells per sheet, keyed by 1-based column index or by header name. A name matches the header text before any renaming, and must match exactly one column; an unknown or repeated name, or an index past the last column, is an error.
+
+```pkl
+sheets {
+  ["Customers"] {
+    skipRows = 2
+    deleteRows = new Listing { 5; 9 }
+    headers {
+      [1] = "id"
+      ["E-mail"] = "email"
+    }
+  }
+}
+```
 
 ## How steps run
 
+- Rows are removed first (`skipRows`, `deleteRows`), then trailing empty columns are dropped, then steps run, then `headers` are applied to the first remaining row.
 - Steps run per cell, in listing order, on columns of the converted sheet (after trailing empty columns are dropped).
 - `replace` replaces every literal occurrence. `regex` uses Go's [RE2 syntax](https://github.com/google/re2/wiki/Syntax); the replacement may use `$1` or `${name}`. A bad pattern is reported when the config loads, naming the file and column.
 - `fake` uses the same generators and kinds as [`--scrub`](scrub.md). One seed and one fake-data pool are shared by every file in the run, so the same original value gets the same fake across workbooks.
-- Header names match the original row 1 text, before any step runs. A name must match exactly one column of every sheet it applies to, and a name and an index must not point at the same column in one scope; both are errors.
+- Header names match the header row's original text, before any step runs. A name must match exactly one column of every sheet it applies to, and a name and an index must not point at the same column in one scope; both are errors.
 - A sheet's entry for a column replaces the file-level entry for that column; an empty block (`[1] {}`) switches it off for that sheet. Other file-level columns still apply.
 - A sheet given by index is matched like `--sheet-name`: an exact sheet name wins, then the 1-based position.
 

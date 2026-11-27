@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"xlsx2csv/internal/scrub"
@@ -28,6 +29,24 @@ type Options struct {
 	// SheetNames are "[<sheetref>!]<filename>" output names; the ref may be
 	// omitted only when exactly one sheet is exported.
 	SheetNames []string
+
+	// SheetEdits are per-sheet row and header edits keyed by raw sheet ref
+	// (a name or 1-based index).
+	SheetEdits map[string]SheetEdit
+}
+
+// SheetEdit removes rows and renames header cells. Row numbers are 1-based
+// and refer to the sheet as stored.
+type SheetEdit struct {
+	SkipRows   int
+	DeleteRows []int
+	Headers    []HeaderText
+}
+
+// HeaderText replaces the header cell of Column with Text.
+type HeaderText struct {
+	Column scrub.Column
+	Text   string
 }
 
 // Convert writes one CSV per selected sheet and returns the paths written.
@@ -62,6 +81,10 @@ func Convert(path string, opts Options) (written []string, err error) {
 	if err != nil {
 		return nil, err
 	}
+	edits, err := resolveEdits(f.GetSheetList(), sheets, opts.SheetEdits)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(opts.OutputDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create output directory: %w", err)
 	}
@@ -81,11 +104,16 @@ func Convert(path string, opts Options) (written []string, err error) {
 		if err != nil {
 			return written, fmt.Errorf("read sheet %q: %w", sheet, err)
 		}
+		edit := edits[sheet]
+		rows = edit.dropRows(rows)
 		fitRows(rows)
 		if opts.Scrubber != nil {
 			if err := opts.Scrubber.Apply(sheet, rows, opts.SkipFirst); err != nil {
 				return written, fmt.Errorf("scrub sheet %q: %w", sheet, err)
 			}
+		}
+		if err := edit.renameHeaders(rows); err != nil {
+			return written, fmt.Errorf("headers of sheet %q: %w", sheet, err)
 		}
 		if err := writeCSV(out, rows, opts.Delimiter); err != nil {
 			return written, fmt.Errorf("write sheet %q: %w", sheet, err)
@@ -186,6 +214,53 @@ func bindScrubber(sc *scrub.Scrubber, all, exported []string) error {
 	}
 	if err := sc.Bind(resolved); err != nil {
 		return fmt.Errorf("--scrub: %w", err)
+	}
+	return nil
+}
+
+// resolveEdits maps each exported sheet's edits by sheet name.
+func resolveEdits(all, exported []string, edits map[string]SheetEdit) (map[string]SheetEdit, error) {
+	out := map[string]SheetEdit{}
+	for ref, edit := range edits {
+		sheet, err := resolveExported(all, exported, ref)
+		if err != nil {
+			return nil, fmt.Errorf("sheets: %w", err)
+		}
+		if _, dup := out[sheet]; dup {
+			return nil, fmt.Errorf("sheets: sheet %q is configured more than once", sheet)
+		}
+		out[sheet] = edit
+	}
+	return out, nil
+}
+
+// dropRows returns rows without the skipped and deleted ones.
+func (e SheetEdit) dropRows(rows [][]string) [][]string {
+	kept := rows[:0]
+	for i, row := range rows {
+		if n := i + 1; n > e.SkipRows && !slices.Contains(e.DeleteRows, n) {
+			kept = append(kept, row)
+		}
+	}
+	return kept
+}
+
+// renameHeaders overwrites header cells of the first row. Names are located
+// before any cell changes, so they match the header text as it was.
+func (e SheetEdit) renameHeaders(rows [][]string) error {
+	if len(rows) == 0 || len(e.Headers) == 0 {
+		return nil
+	}
+	cols := make([]int, len(e.Headers))
+	for i, h := range e.Headers {
+		col, err := h.Column.Locate(rows[0])
+		if err != nil {
+			return fmt.Errorf("locate header %d: %w", i+1, err)
+		}
+		cols[i] = col
+	}
+	for i, h := range e.Headers {
+		rows[0][cols[i]] = h.Text
 	}
 	return nil
 }

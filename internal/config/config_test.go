@@ -159,6 +159,45 @@ func TestLoadExampleLikeConfig(t *testing.T) {
 	}
 }
 
+func TestSkipDeleteRowsAndHeaders(t *testing.T) {
+	out, err := run(t, `
+outputDir = "out"
+skipHeader = true
+files {
+  new {
+    input = "a.xlsx"
+    sheets {
+      // The first remaining row (Ann) is the header: renamed by name and
+      // index, and the rule named after its text still finds its column.
+      ["Customers"] {
+        skipRows = 1
+        headers { ["Ann"] = "first"; [2] = "mail" }
+        columns { ["Ann"] { steps.replace("Bob", "Rob") } }
+      }
+      ["Orders"] { deleteRows = 1 }
+    }
+  }
+  new {
+    input = "b.xlsx"
+    sheets { ["Legacy"] { deleteRows = new Listing { 2; 1; 40 } } }
+  }
+}
+`, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"out/a_Customers.csv": "first,mail,(555) 010-1234\nRob,,555-0199\n",
+		"out/a_Orders.csv":    "Ann,Cancelled,2024-05-06\n",
+		"out/b_Legacy.csv":    "",
+	}
+	for path, content := range want {
+		if out[path] != content {
+			t.Errorf("%s = %q, want %q", path, out[path], content)
+		}
+	}
+}
+
 func TestEmptyNullExtractHelpers(t *testing.T) {
 	out, err := run(t, `
 outputDir = "out"
@@ -248,6 +287,11 @@ select { "Customers" }
 		"name and index": {file(`columns { ["Name"] { steps.replace("a", "b") } [1] { steps.replace("a", "c") } }`), "same column"},
 		"clamp reversed": {file(`columns { [1] { steps.clamp(5, 1) } }`), "min"},
 		"unknown sheet":  {file(`sheets { ["Nope"] { fileName = "x" } }`), `unknown sheet "Nope"`},
+		"delete zero":    {file(`sheets { ["Customers"] { deleteRows = 0 } }`), "this > 0"},
+		"delete in list": {file(`sheets { ["Customers"] { deleteRows = new Listing { 1; 0 } } }`), "this > 0"},
+		"negative skip":  {file(`sheets { ["Customers"] { skipRows = -1 } }`), "skipRows"},
+		"header unknown": {file(`sheets { ["Customers"] { headers { ["Nope"] = "x" } } }`), `no column has the header "Nope"`},
+		"header index":   {file(`sheets { ["Customers"] { headers { [9] = "x" } } }`), "beyond"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

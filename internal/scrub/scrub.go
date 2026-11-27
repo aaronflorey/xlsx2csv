@@ -105,12 +105,9 @@ func newRuleSet() ruleSet {
 func (r ruleSet) resolve(header []string) (map[int][]Step, error) {
 	cols := maps.Clone(r.cols)
 	for _, name := range slices.Sorted(maps.Keys(r.names)) {
-		col := slices.Index(header, name)
-		if col < 0 {
-			return nil, fmt.Errorf("no column has the header %q", name)
-		}
-		if last := slices.Index(header[col+1:], name); last >= 0 {
-			return nil, fmt.Errorf("header %q matches columns %d and %d", name, col+1, col+last+2)
+		col, err := Column{Header: name}.Locate(header)
+		if err != nil {
+			return nil, err
 		}
 		if _, dup := cols[col]; dup {
 			return nil, fmt.Errorf("header %q and column %d are the same column", name, col+1)
@@ -287,6 +284,26 @@ func (s *Scrubber) Fork() *Scrubber {
 type Column struct {
 	Index  int
 	Header string
+}
+
+// Locate returns the 0-based position of c in header. A header name that is
+// missing or appears in several columns is an error, as is an index past the
+// end of header.
+func (c Column) Locate(header []string) (int, error) {
+	if c.Index > 0 {
+		if c.Index > len(header) {
+			return 0, fmt.Errorf("column %d is beyond the %d columns of the sheet", c.Index, len(header))
+		}
+		return c.Index - 1, nil
+	}
+	col := slices.Index(header, c.Header)
+	if col < 0 {
+		return 0, fmt.Errorf("no column has the header %q", c.Header)
+	}
+	if last := slices.Index(header[col+1:], c.Header); last >= 0 {
+		return 0, fmt.Errorf("header %q matches columns %d and %d", c.Header, col+1, col+last+2)
+	}
+	return col, nil
 }
 
 // AddRule sets the steps for col on the sheet written as sheetRef (resolved

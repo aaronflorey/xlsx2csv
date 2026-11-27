@@ -52,8 +52,11 @@ type fileSpec struct {
 }
 
 type sheetSpec struct {
-	FileName *string       `pkl:"fileName"`
-	Columns  map[any][]any `pkl:"columns"`
+	FileName   *string        `pkl:"fileName"`
+	Columns    map[any][]any  `pkl:"columns"`
+	SkipRows   int            `pkl:"skipRows"`
+	DeleteRows any            `pkl:"deleteRows"`
+	Headers    map[any]string `pkl:"headers"`
 }
 
 type configSpec struct {
@@ -186,11 +189,46 @@ func buildJob(dir string, f fileSpec, sc *scrub.Scrubber) (Job, error) {
 			}
 			opts.SheetNames = append(opts.SheetNames, ref+"!"+*sheet.FileName)
 		}
+		edit, err := sheetEdit(sheet)
+		if err != nil {
+			return Job{}, fmt.Errorf("sheet %q: %w", ref, err)
+		}
+		if opts.SheetEdits == nil {
+			opts.SheetEdits = map[string]convert.SheetEdit{}
+		}
+		opts.SheetEdits[ref] = edit
 		if err := addColumns(sc, ref, fmt.Sprintf("sheet %q: ", ref), sheet.Columns); err != nil {
 			return Job{}, err
 		}
 	}
 	return Job{Input: inDir(dir, f.Input), Options: opts}, nil
+}
+
+func sheetEdit(sheet sheetSpec) (convert.SheetEdit, error) {
+	edit := convert.SheetEdit{SkipRows: sheet.SkipRows}
+	switch d := sheet.DeleteRows.(type) {
+	case nil:
+	case int:
+		edit.DeleteRows = []int{d}
+	case []any:
+		for _, item := range d {
+			n, ok := item.(int)
+			if !ok {
+				return edit, fmt.Errorf("deleteRows: unsupported row %v", item)
+			}
+			edit.DeleteRows = append(edit.DeleteRows, n)
+		}
+	default:
+		return edit, fmt.Errorf("deleteRows: unsupported value %v", d)
+	}
+	for key, text := range sheet.Headers {
+		col, err := columnRef(key)
+		if err != nil {
+			return edit, fmt.Errorf("headers: %w", err)
+		}
+		edit.Headers = append(edit.Headers, convert.HeaderText{Column: col, Text: text})
+	}
+	return edit, nil
 }
 
 // addColumns registers each column's steps on the sheet ref ("" for every
