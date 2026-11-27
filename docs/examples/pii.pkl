@@ -1,0 +1,11 @@
+// Reusable step lists, shared by several configs.
+import "xlsx2csv:/Config.pkl"
+import "xlsx2csv:/steps.pkl"
+
+email: Config.Steps = new { steps.fake("email") }
+
+/// Strip punctuation, then keep only the last 4 digits.
+maskPhone: Config.Steps = new {
+  steps.regex(#"[\s().+-]"#, "")
+  steps.regex(#"^\d+(\d{4})$"#, "******$1")
+}

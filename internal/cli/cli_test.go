@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -232,5 +233,62 @@ func TestSheetNameFromEnvironment(t *testing.T) {
 	must(t, cmd.Execute())
 	if got := readFile(t, filepath.Join(out, "renamed.csv")); got != "x\n" {
 		t.Errorf("renamed.csv = %q", got)
+	}
+}
+
+func TestConfigFlagConflicts(t *testing.T) {
+	for name, args := range map[string][]string{
+		"positional input": {"--config", "c.pkl", "book.xlsx"},
+		"scrub":            {"--config", "c.pkl", "--scrub", "1=name"},
+		"sheet":            {"--config", "c.pkl", "-s", "People"},
+		"skip":             {"--config", "c.pkl", "--skip"},
+	} {
+		cmd := NewRootCmd("test")
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestConfigRequiresPkl(t *testing.T) {
+	t.Setenv("PKL_EXEC", filepath.Join(t.TempDir(), "no-such-pkl"))
+	cmd := NewRootCmd("test")
+	cmd.SetArgs([]string{"--config", "c.pkl"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "https://pkl-lang.org") {
+		t.Errorf("err = %v, want install hint", err)
+	}
+}
+
+func TestConfigOutputDirFlagOverridesTopLevel(t *testing.T) {
+	if _, err := exec.LookPath("pkl"); err != nil {
+		t.Skip("pkl not installed")
+	}
+	dir := t.TempDir()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	must(t, f.SetSheetRow("Sheet1", "A1", &[]any{"a", "b"}))
+	must(t, f.SaveAs(filepath.Join(dir, "book.xlsx")))
+	cfg := filepath.Join(dir, "c.pkl")
+	must(t, os.WriteFile(cfg, []byte("amends \"xlsx2csv:/Config.pkl\"\noutputDir = \"fromconfig\"\nfiles { new { input = \"book.xlsx\" } }\n"), 0o600))
+
+	run := func(args ...string) string {
+		var stdout bytes.Buffer
+		cmd := NewRootCmd("test")
+		cmd.SetOut(&stdout)
+		cmd.SetArgs(append([]string{"--config", cfg}, args...))
+		must(t, cmd.Execute())
+		return strings.TrimSpace(stdout.String())
+	}
+	if got, want := run(), filepath.Join(dir, "fromconfig", "book_Sheet1.csv"); got != want {
+		t.Errorf("config outputDir: got %q, want %q", got, want)
+	}
+	t.Chdir(dir)
+	if got := run("-o", "flagdir", "-d", ";"); got != filepath.Join(dir, "flagdir", "book_Sheet1.csv") {
+		t.Errorf("-o should win and resolve against the working directory: got %q", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "flagdir", "book_Sheet1.csv")); got != "a;b\n" {
+		t.Errorf("-d should win: got %q", got)
 	}
 }

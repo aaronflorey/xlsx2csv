@@ -1,0 +1,217 @@
+package config
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"xlsx2csv/internal/convert"
+
+	"github.com/xuri/excelize/v2"
+)
+
+func writeWorkbook(t *testing.T, path string, sheets map[string][][]any) {
+	t.Helper()
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	first := true
+	for _, name := range []string{"Customers", "Orders", "Legacy"} {
+		rows, ok := sheets[name]
+		if !ok {
+			continue
+		}
+		if first {
+			if err := f.SetSheetName("Sheet1", name); err != nil {
+				t.Fatal(err)
+			}
+			first = false
+		} else if _, err := f.NewSheet(name); err != nil {
+			t.Fatal(err)
+		}
+		for i, row := range rows {
+			cell, _ := excelize.CoordinatesToCellName(1, i+1)
+			if err := f.SetSheetRow(name, cell, &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// run loads a config in a temp dir holding two workbooks and converts every
+// job, returning the dir and the CSV contents by relative path.
+func run(t *testing.T, cfg string, over Overrides) (map[string]string, error) {
+	t.Helper()
+	if _, err := exec.LookPath("pkl"); err != nil {
+		t.Skip("pkl not installed")
+	}
+	dir := t.TempDir()
+	writeWorkbook(t, filepath.Join(dir, "a.xlsx"), map[string][][]any{
+		"Customers": {{"Name", "Email", "Phone"}, {"Ann", "ann@x.com", "(555) 010-1234"}, {"Bob", "", "555-0199"}},
+		"Orders":    {{"Name", "Status", "Placed"}, {"Ann", "Cancelled", "2024-05-06"}},
+	})
+	writeWorkbook(t, filepath.Join(dir, "b.xlsx"), map[string][][]any{
+		"Legacy": {{"Name", "Note"}, {"Ann", "N/A"}},
+	})
+	writeFile(t, filepath.Join(dir, "c.pkl"), `amends "xlsx2csv:/Config.pkl"
+import "xlsx2csv:/steps.pkl"
+`+cfg)
+	jobs, err := Load(context.Background(), filepath.Join(dir, "c.pkl"), over)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, job := range jobs {
+		written, err := convert.Convert(job.Input, job.Options)
+		if err != nil {
+			return out, fmt.Errorf("convert: %w", err)
+		}
+		for _, p := range written {
+			b, _ := os.ReadFile(p) //nolint:gosec // test reads files it produced
+			rel, _ := filepath.Rel(dir, p)
+			out[rel] = string(b)
+		}
+	}
+	return out, nil
+}
+
+const exampleConfig = `
+outputDir = "out"
+seed = 42
+skipHeader = true
+files {
+  new {
+    input = "a.xlsx"
+    columns { [1] { steps.fake("name") } }
+    sheets {
+      ["Customers"] {
+        fileName = "customers"
+        columns {
+          ["Email"] { steps.fake("email") }
+          ["Phone"] {
+            steps.regex(#"[\s().-]"#, "")
+            steps.regex(#"^\d+(\d{4})$"#, "******$1")
+          }
+        }
+      }
+      [2] {
+        columns {
+          [1] {}
+          ["Status"] { steps.regex(#"(?i)^cancel+ed$"#, "cancelled") }
+          [3] { (steps.fake("date")) { format = "%d/%m/%Y" } }
+        }
+      }
+    }
+  }
+  new {
+    input = "b.xlsx"
+    outputDir = "out/legacy"
+    skipHeader = false
+    columns { [2] { steps.replace("N/A", "") } ["Name"] { steps.fake("name") } }
+  }
+}
+`
+
+func TestLoadExampleLikeConfig(t *testing.T) {
+	out, err := run(t, exampleConfig, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cust := strings.Split(strings.TrimSpace(out["out/customers.csv"]), "\n")
+	if cust[0] != "Name,Email,Phone" {
+		t.Errorf("header should be kept: %q", cust[0])
+	}
+	if strings.Contains(out["out/customers.csv"], "Ann") || strings.Contains(out["out/customers.csv"], "ann@x.com") {
+		t.Errorf("name and email should be faked: %q", out["out/customers.csv"])
+	}
+	if !strings.HasSuffix(cust[1], ",******1234") || !strings.HasSuffix(cust[2], ",555-0199") && !strings.HasSuffix(cust[2], ",******0199") {
+		t.Errorf("phone steps should run in order: %q", cust[1:])
+	}
+	orders := strings.Split(strings.TrimSpace(out["out/a_Orders.csv"]), "\n")
+	if !strings.HasPrefix(orders[1], "Ann,cancelled,") || strings.Contains(orders[1], "2024-05-06") {
+		t.Errorf("sheet override keeps column 1, regex status, fake date: %q", orders[1])
+	}
+	if strings.Count(orders[1], "/") != 2 {
+		t.Errorf("date should use the d/m/Y format: %q", orders[1])
+	}
+	// Same original value, same fake across workbooks; this file faked its header too.
+	legacy := strings.Split(strings.TrimSpace(out["out/legacy/b_Legacy.csv"]), "\n")
+	if legacy[0] == "Name,Note" || strings.HasSuffix(legacy[1], ",N/A") {
+		t.Errorf("legacy: skipHeader=false and Replace: %q", legacy)
+	}
+	name := strings.SplitN(cust[1], ",", 2)[0]
+	if !strings.HasPrefix(strings.SplitN(orders[1], ",", 2)[0], "Ann") || strings.SplitN(legacy[1], ",", 2)[0] != name {
+		t.Errorf("Ann should get one fake across files: %q vs %q", name, legacy[1])
+	}
+}
+
+func TestOverridesReplaceTopLevelValues(t *testing.T) {
+	dir := t.TempDir()
+	seed := int64(7)
+	out, err := run(t, exampleConfig, Overrides{OutputDir: &dir, Seed: &seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// File 1 inherits the override; file 2 set its own outputDir.
+	if _, ok := out["out/legacy/b_Legacy.csv"]; !ok {
+		t.Errorf("file that sets outputDir keeps it: %v", keys(out))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "customers.csv")); err != nil {
+		t.Errorf("inherited outputDir should be overridden: %v", err)
+	}
+}
+
+func keys(m map[string]string) []string {
+	return slices.Collect(maps.Keys(m))
+}
+
+func TestInvalidConfigs(t *testing.T) {
+	file := func(columns string) string {
+		return `files { new { input = "a.xlsx"
+select { "Customers" }
+` + columns + ` } }`
+	}
+	tests := map[string]struct{ cfg, want string }{
+		"bad regex":      {file(`columns { [1] { steps.regex("(", "") } }`), "column 1"},
+		"column zero":    {file(`columns { [0] { steps.replace("a", "b") } }`), "column index must be >= 1"},
+		"sheet zero":     {file(`sheets { [0] { fileName = "x" } }`), "sheet index must be >= 1"},
+		"unknown header": {file(`columns { ["Nope"] { steps.replace("a", "b") } }`), `no column has the header "Nope"`},
+		"name and index": {file(`columns { ["Name"] { steps.replace("a", "b") } [1] { steps.replace("a", "c") } }`), "same column"},
+		"unknown sheet":  {file(`sheets { ["Nope"] { fileName = "x" } }`), `unknown sheet "Nope"`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := run(t, tc.cfg, Overrides{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDocsExampleLoads(t *testing.T) {
+	if _, err := exec.LookPath("pkl"); err != nil {
+		t.Skip("pkl not installed")
+	}
+	jobs, err := Load(context.Background(), filepath.Join("..", "..", "docs", "examples", "xlsx2csv.pkl"), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 || !strings.HasSuffix(jobs[1].Input, filepath.Join("docs", "examples", "data", "legacy.xlsx")) {
+		t.Errorf("jobs = %+v", jobs)
+	}
+}

@@ -91,40 +91,33 @@ func splitSpecs(values []string) []string {
 
 // ruleSet holds the column rules that apply to one scope.
 type ruleSet struct {
-	order []int                 // scrub columns ascending, for deterministic generation
-	cols  map[int]string        // 0-based column -> scrub type
-	fmts  map[int][]formatToken // 0-based column -> output format (date types only)
+	cols  map[int][]Step    // 0-based column -> steps
+	names map[string][]Step // header text (row 1) -> steps
 }
 
 func newRuleSet() ruleSet {
-	return ruleSet{cols: map[int]string{}, fmts: map[int][]formatToken{}}
+	return ruleSet{cols: map[int][]Step{}, names: map[string][]Step{}}
 }
 
-// set adds or replaces the rule for a 0-based column; call finish afterwards.
-func (r *ruleSet) set(col int, typ string, format []formatToken) {
-	r.cols[col] = typ
-	if format != nil {
-		r.fmts[col] = format
-	} else {
-		delete(r.fmts, col)
+// resolve returns the steps by 0-based column, locating each header-named
+// rule in header (the original row 1). A name that is missing, appears in
+// several columns, or names a column that also has an index rule is an error.
+func (r ruleSet) resolve(header []string) (map[int][]Step, error) {
+	cols := maps.Clone(r.cols)
+	for _, name := range slices.Sorted(maps.Keys(r.names)) {
+		col := slices.Index(header, name)
+		if col < 0 {
+			return nil, fmt.Errorf("no column has the header %q", name)
+		}
+		if last := slices.Index(header[col+1:], name); last >= 0 {
+			return nil, fmt.Errorf("header %q matches columns %d and %d", name, col+1, col+last+2)
+		}
+		if _, dup := cols[col]; dup {
+			return nil, fmt.Errorf("header %q and column %d are the same column", name, col+1)
+		}
+		cols[col] = r.names[name]
 	}
-}
-
-// finish recomputes the ascending column order.
-func (r *ruleSet) finish() {
-	r.order = r.order[:0]
-	for c := range r.cols {
-		r.order = append(r.order, c)
-	}
-	slices.Sort(r.order)
-}
-
-func (r ruleSet) clone() ruleSet {
-	c := newRuleSet()
-	maps.Copy(c.cols, r.cols)
-	maps.Copy(c.fmts, r.fmts)
-	c.finish()
-	return c
+	return cols, nil
 }
 
 // scopedRules are the rules written with one raw sheet ref.
@@ -143,7 +136,7 @@ type Scrubber struct {
 
 	ruleSet                     // global rules
 	scoped  []scopedRules       // rules by raw sheet ref, in first-seen order
-	sheets  map[string]*ruleSet // sheet name -> global rules merged with scoped ones (see Bind)
+	sheets  map[string]*ruleSet // sheet name -> its scoped rules, which override the global ones (see Bind)
 	faker   *gofakeit.Faker
 	cache   map[string]map[string]string    // scrub type -> original -> fake
 	times   map[string]map[string]time.Time // date type -> original -> fake time
@@ -171,11 +164,7 @@ func New(specs []string, seed *int64) (*Scrubber, error) {
 		if _, dup := rules.cols[col]; dup {
 			return nil, fmt.Errorf("invalid --scrub %q: column %d given more than once", spec, col+1)
 		}
-		rules.set(col, typ, format)
-	}
-	s.finish()
-	for i := range s.scoped {
-		s.scoped[i].rules.finish()
+		rules.cols[col] = []Step{fakeStep{typ: typ, format: format}}
 	}
 	var seedBits uint64
 	if seed != nil {
@@ -243,11 +232,11 @@ func (s *Scrubber) Refs() []string {
 	return refs
 }
 
-// Bind records which sheet each raw ref (see Refs) names and merges the
-// scoped rules over the global ones for those sheets. It fails when two refs
-// resolve to the same sheet and both set one column.
+// Bind records which sheet each raw ref (see Refs) names and groups the
+// scoped rules by sheet; Apply lets them override the global ones. It fails
+// when two refs resolve to the same sheet and both set one column.
 func (s *Scrubber) Bind(resolved map[string]string) error {
-	owner := map[string]map[int]string{} // sheet -> column -> raw ref that set it
+	owner := map[string]map[string]string{} // sheet -> column -> raw ref that set it
 	for _, sc := range s.scoped {
 		sheet, ok := resolved[sc.ref]
 		if !ok {
@@ -255,20 +244,70 @@ func (s *Scrubber) Bind(resolved map[string]string) error {
 		}
 		merged := s.sheets[sheet]
 		if merged == nil {
-			c := s.clone()
-			merged = &c
+			rules := newRuleSet()
+			merged = &rules
 			s.sheets[sheet] = merged
-			owner[sheet] = map[int]string{}
+			owner[sheet] = map[string]string{}
 		}
-		for _, col := range sc.rules.order {
-			if prev, dup := owner[sheet][col]; dup {
-				return fmt.Errorf("invalid --scrub: column %d of sheet %q given more than once (%q and %q)", col+1, sheet, prev, sc.ref)
+		claim := func(column string) error {
+			if prev, dup := owner[sheet][column]; dup {
+				return fmt.Errorf("invalid --scrub: %s of sheet %q given more than once (%q and %q)", column, sheet, prev, sc.ref)
 			}
-			owner[sheet][col] = sc.ref
-			merged.set(col, sc.rules.cols[col], sc.rules.fmts[col])
+			owner[sheet][column] = sc.ref
+			return nil
 		}
-		merged.finish()
+		for _, col := range slices.Sorted(maps.Keys(sc.rules.cols)) {
+			if err := claim(fmt.Sprintf("column %d", col+1)); err != nil {
+				return err
+			}
+			merged.cols[col] = sc.rules.cols[col]
+		}
+		for _, name := range slices.Sorted(maps.Keys(sc.rules.names)) {
+			if err := claim(fmt.Sprintf("column %q", name)); err != nil {
+				return err
+			}
+			merged.names[name] = sc.rules.names[name]
+		}
 	}
+	return nil
+}
+
+// Fork returns a Scrubber with no rules that shares this one's fake-data
+// source and caches, so an original value gets the same fake across forks.
+func (s *Scrubber) Fork() *Scrubber {
+	c := *s
+	c.ruleSet = newRuleSet()
+	c.scoped = nil
+	c.sheets = map[string]*ruleSet{}
+	return &c
+}
+
+// Column names a column by 1-based Index, or by Header text matched against
+// the original row 1 when Index is 0.
+type Column struct {
+	Index  int
+	Header string
+}
+
+// AddRule sets the steps for col on the sheet written as sheetRef (resolved
+// later by Bind), or on every sheet when sheetRef is "". Empty steps keep the
+// column as is, which lets a sheet rule switch off a global one.
+func (s *Scrubber) AddRule(sheetRef string, col Column, steps []Step) error {
+	rules := &s.ruleSet
+	if sheetRef != "" {
+		rules = s.scopedFor(sheetRef)
+	}
+	if col.Index > 0 {
+		if _, dup := rules.cols[col.Index-1]; dup {
+			return fmt.Errorf("column %d given more than once", col.Index)
+		}
+		rules.cols[col.Index-1] = steps
+		return nil
+	}
+	if _, dup := rules.names[col.Header]; dup {
+		return fmt.Errorf("column %q given more than once", col.Header)
+	}
+	rules.names[col.Header] = steps
 	return nil
 }
 
@@ -291,26 +330,39 @@ func TypeNames() []string {
 	return names
 }
 
-// Apply scrubs the columns configured for sheet in rows, in place. Sheets
-// with scoped rules must have been set up with Bind. When skipFirst is
-// true the first row (the header) is left untouched. Empty cells and columns
-// beyond a row's width are left alone, as are space- or tab-only cells when
-// OnlyFilled is set.
-func (s *Scrubber) Apply(sheet string, rows [][]string, skipFirst bool) {
-	rules := &s.ruleSet
-	if merged, ok := s.sheets[sheet]; ok {
-		rules = merged
+// Apply runs the configured steps over their columns on sheet in rows, in
+// place. Sheets with scoped rules must have been set up with Bind. When
+// skipFirst is true the first row (the header) is left untouched. Empty cells
+// and columns beyond a row's width are left alone, as are space- or tab-only
+// cells when OnlyFilled is set. Header-named columns are located in the
+// original first row.
+func (s *Scrubber) Apply(sheet string, rows [][]string, skipFirst bool) error {
+	if len(rows) == 0 {
+		return nil
 	}
+	rules, err := s.resolve(rows[0])
+	if err != nil {
+		return err
+	}
+	if own, ok := s.sheets[sheet]; ok {
+		over, err := own.resolve(rows[0])
+		if err != nil {
+			return err
+		}
+		maps.Copy(rules, over)
+	}
+	order := slices.Sorted(maps.Keys(rules)) // ascending, for deterministic generation
 	for i, row := range rows {
 		if skipFirst && i == 0 {
 			continue
 		}
-		for _, col := range rules.order {
+		for _, col := range order {
 			if col < len(row) && s.shouldScrub(row[col]) {
-				row[col] = s.fake(rules, col, row[col])
+				row[col] = s.run(rules[col], row[col])
 			}
 		}
 	}
+	return nil
 }
 
 func (s *Scrubber) shouldScrub(cell string) bool {
@@ -320,12 +372,11 @@ func (s *Scrubber) shouldScrub(cell string) bool {
 	return cell != ""
 }
 
-func (s *Scrubber) fake(rules *ruleSet, col int, original string) string {
-	typ := rules.cols[col]
+func (s *Scrubber) fake(typ string, format []formatToken, original string) string {
 	if layout, isDate := dateLayouts[typ]; isDate {
 		t := s.fakeTime(typ, original)
-		if tokens := rules.fmts[col]; tokens != nil {
-			return renderFormat(tokens, t)
+		if format != nil {
+			return renderFormat(format, t)
 		}
 		return t.Format(layout)
 	}

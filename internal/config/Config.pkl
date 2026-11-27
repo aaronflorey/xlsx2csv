@@ -1,0 +1,126 @@
+/// Config schema for xlsx2csv.
+///
+/// Top-level settings are defaults; each entry in [files] inherits them
+/// unless it sets its own value.
+module xlsx2csv.Config
+
+/// Password for encrypted workbooks.
+/// Prefer `read?("env:XLSX2CSV_PASSWORD")` to a literal.
+password: String?
+
+/// Directory for CSV output (created if missing).
+outputDir: String = "."
+
+/// Single-character field delimiter.
+delimiter: String(length == 1) = ","
+
+/// Seed for fake data; null means random each run.
+/// One faker is shared by every file, so the same original value gets the
+/// same fake value across all workbooks in a run.
+seed: Int?
+
+/// Leave row 1 (the header) untouched by column steps.
+skipHeader: Boolean = false
+
+/// Also skip whitespace-only cells (empty cells are always skipped).
+onlyFilled: Boolean = false
+
+/// Workbooks to convert, in order.
+files: Listing<File>(!isEmpty) = new {
+  default {
+    password = module.password
+    outputDir = module.outputDir
+    delimiter = module.delimiter
+    skipHeader = module.skipHeader
+    onlyFilled = module.onlyFilled
+  }
+}
+
+/// A sheet name or a 1-based sheet index.
+typealias SheetRef = String(!isEmpty) | Int(isPositive)
+
+/// A 1-based column index, or a header name matched against row 1.
+typealias ColumnRef = Int(isPositive) | String(!isEmpty)
+
+/// Ordered steps applied to every cell in a column.
+typealias Steps = Listing<Step>
+
+class File {
+  /// Path to the workbook, relative to this config file.
+  input: String(!isEmpty)
+
+  password: String?
+  outputDir: String
+  delimiter: String(length == 1)
+  skipHeader: Boolean
+  onlyFilled: Boolean
+
+  /// Sheets to export. Empty means all sheets.
+  select: Listing<SheetRef>
+
+  /// Steps for every exported sheet.
+  columns: Mapping<ColumnRef, Steps>
+
+  /// Per-sheet settings. A sheet's entry for a column replaces the
+  /// file-level entry for that column (an empty listing disables it).
+  sheets: Mapping<SheetRef, Sheet>
+}
+
+class Sheet {
+  /// Output file name; ".csv" is appended if missing.
+  fileName: String(!contains("/") && !contains("\\"))?
+
+  columns: Mapping<ColumnRef, Steps>
+}
+
+abstract class Step
+
+/// Replace every literal occurrence of [find].
+class Replace extends Step {
+  find: String(!isEmpty)
+  replacement: String
+}
+
+/// Go RE2 syntax, not Java. [replacement] may use `$1` or `${name}`.
+/// The pattern is compiled and checked when the config loads.
+class RegexReplace extends Step {
+  pattern: String(!isEmpty)
+  replacement: String
+}
+
+/// Replace the value with fake data (same generators as `--scrub`).
+class Fake extends Step {
+  kind: FakeKind
+
+  /// Output format, only for "date" and "datetime", e.g. "%d/%m/%Y".
+  format: String(kind == "date" || kind == "datetime")?
+}
+
+typealias FakeKind =
+  "name"
+    | "first_name"
+    | "last_name"
+    | "email"
+    | "phone"
+    | "address"
+    | "company"
+    | "number"
+    | "text"
+    | "street"
+    | "city"
+    | "state"
+    | "zip"
+    | "country"
+    | "username"
+    | "url"
+    | "domain"
+    | "ipv4"
+    | "uuid"
+    | "ssn"
+    | "credit_card"
+    | "job_title"
+    | "word"
+    | "paragraph"
+    | "bool"
+    | "date"
+    | "datetime"

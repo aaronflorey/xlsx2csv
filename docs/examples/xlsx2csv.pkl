@@ -1,0 +1,59 @@
+amends "xlsx2csv:/Config.pkl"
+
+import "xlsx2csv:/steps.pkl"
+
+import "pii.pkl"
+
+password = read?("env:XLSX2CSV_PASSWORD")
+outputDir = "out"
+seed = 42
+skipHeader = true
+
+files {
+  new {
+    input = "data/customers.xlsx"
+    select { "Customers"; "Orders" }
+
+    // Every exported sheet: column 1 holds a customer name.
+    columns {
+      [1] { steps.fake("name") }
+    }
+
+    sheets {
+      ["Customers"] {
+        fileName = "customers"
+        columns {
+          ["Email"] = pii.email
+          ["Phone"] = pii.maskPhone
+          ["Notes"] {
+            steps.regex(#"(?i)\bacct[- ]?\d+\b"#, "ACCT-REDACTED")
+            steps.replace("INTERNAL ONLY", "")
+          }
+        }
+      }
+      ["Orders"] {
+        fileName = "orders"
+        columns {
+          [1] {} // keep real names on this sheet
+          [3] { steps.regex(#"^(\d{4})-(\d{2})-(\d{2})$"#, "$3/$2/$1") }
+          [4] { (steps.fake("date")) { format = "%d/%m/%Y" } }
+          ["Status"] { steps.regex(#"(?i)^cancel+ed$"#, "cancelled") }
+        }
+      }
+    }
+  }
+
+  new {
+    input = "data/legacy.xlsx"
+    outputDir = "out/legacy"
+    delimiter = ";"
+    skipHeader = false
+    columns {
+      [2] = pii.email
+      [3] { steps.replace("N/A", "") }
+    }
+    sheets {
+      [2] { fileName = "legacy-summary" }
+    }
+  }
+}

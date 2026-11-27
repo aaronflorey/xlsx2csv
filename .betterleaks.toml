@@ -1,10 +1,12 @@
 [extend]
 useDefault = true
 
-# Limit the exemption to passwords used as test fixtures; other secret rules
-# continue to scan these files.
+# Limit the exemption to passwords used as test fixtures and the config
+# schema's `password: String?` declarations; other secret rules continue to
+# scan these files.
 [[allowlists]]
 targetRules = ["generic-password"]
 paths = [
   '_test\.go$',
+  'internal/config/Config\.pkl$',
 ]

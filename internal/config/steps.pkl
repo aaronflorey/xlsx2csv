@@ -1,0 +1,13 @@
+/// Short constructors for column steps: `import "xlsx2csv/steps.pkl"`.
+module xlsx2csv.steps
+
+import "Config.pkl"
+
+function replace(from: String, to: String): Config.Replace = new { find = from; replacement = to }
+
+function regex(match: String, to: String): Config.RegexReplace = new {
+  pattern = match
+  replacement = to
+}
+
+function fake(what: Config.FakeKind): Config.Fake = new { kind = what }

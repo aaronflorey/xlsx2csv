@@ -4,6 +4,7 @@ Convert every sheet of an `.xlsx` file into its own CSV file.
 
     go install ./cmd/xlsx2csv       # or: mise run build  (writes bin/xlsx2csv)
     xlsx2csv [flags] <file.xlsx>
+    xlsx2csv [flags] --config <file.pkl>
     xlsx2csv --version
 
 Each sheet is written to `<input-basename>_<sheet-name>.csv`. Characters that are
@@ -21,6 +22,7 @@ One line per written file is printed to stdout.
 | `--skip` | off | With `--scrub`, leave row 1 (the header) unscrubbed |
 | `--only-filled` | off | With `--scrub`, only scrub cells that are filled in (blank, space- or tab-only cells are left as is) |
 | `--seed` | random | Seed making scrubbed output reproducible across runs |
+| `--config` | none | Convert the workbooks described by a [Pkl config file](docs/config.md) instead of `<file.xlsx>` (needs [pkl](https://pkl-lang.org)) |
 
 Every flag can also be set with an `XLSX2CSV_<FLAG>` environment variable, for
 example `XLSX2CSV_DELIMITER=';'` or `XLSX2CSV_OUTPUT_DIR=out`. This is handy for
@@ -68,3 +70,4 @@ as they are, and `--seed N` for repeatable output.
 Prefix a rule with a sheet name or 1-based index to scrub only that sheet:
 `--scrub People!3=email` or `--scrub 2!1=name`. A sheet rule overrides the
 global rule for the same column on that sheet. See [docs/scrub.md](docs/scrub.md).
+To replace a series of `xlsx2csv` calls with one file, see [docs/config.md](docs/config.md).

@@ -21,6 +21,7 @@ type Options struct {
 	OutputDir string
 	Delimiter rune
 	Sheets    []string        // empty means every sheet
+	Select    []string        // like Sheets, but each is a sheet name or 1-based index
 	Scrubber  *scrub.Scrubber // nil means no scrubbing
 	SkipFirst bool            // leave row 1 unscrubbed
 
@@ -42,7 +43,15 @@ func Convert(path string, opts Options) (written []string, err error) {
 		}
 	}()
 
-	sheets, err := selectSheets(f.GetSheetList(), opts.Sheets)
+	wanted := opts.Sheets
+	for _, ref := range opts.Select {
+		sheet, rerr := resolveRef(f.GetSheetList(), ref)
+		if rerr != nil {
+			return nil, fmt.Errorf("select: %w", rerr)
+		}
+		wanted = append(wanted, sheet)
+	}
+	sheets, err := selectSheets(f.GetSheetList(), wanted)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +83,9 @@ func Convert(path string, opts Options) (written []string, err error) {
 		}
 		fitRows(rows)
 		if opts.Scrubber != nil {
-			opts.Scrubber.Apply(sheet, rows, opts.SkipFirst)
+			if err := opts.Scrubber.Apply(sheet, rows, opts.SkipFirst); err != nil {
+				return written, fmt.Errorf("scrub sheet %q: %w", sheet, err)
+			}
 		}
 		if err := writeCSV(out, rows, opts.Delimiter); err != nil {
 			return written, fmt.Errorf("write sheet %q: %w", sheet, err)

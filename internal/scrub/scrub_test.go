@@ -22,15 +22,15 @@ func TestNewScrubberSpecs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[int]string{0: "name", 2: "email"}; !reflect.DeepEqual(s.cols, want) {
-		t.Errorf("cols = %v, want %v", s.cols, want)
+	if want := map[int]string{0: "name", 2: "email"}; !reflect.DeepEqual(fakeTypes(s), want) {
+		t.Errorf("types = %v, want %v", fakeTypes(s), want)
 	}
 	noop, err := New(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := [][]string{{"Ann"}}
-	noop.Apply("", rows, false)
+	mustApply(t, noop, "", rows, false)
 	if rows[0][0] != "Ann" {
 		t.Errorf("no specs should leave rows unchanged, got %v", rows)
 	}
@@ -49,7 +49,7 @@ func TestTypeNames(t *testing.T) {
 	for _, typ := range want {
 		s := mustScrubber(t, 1, "1="+typ)
 		rows := [][]string{{"orig"}}
-		s.Apply("", rows, false)
+		mustApply(t, s, "", rows, false)
 		if rows[0][0] == "" || rows[0][0] == "orig" {
 			t.Errorf("type %s produced %q", typ, rows[0][0])
 		}
@@ -81,8 +81,8 @@ func TestNewScrubberCommaSpecs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[int]string{0: "name", 1: "email", 2: "phone"}; !reflect.DeepEqual(s.cols, want) {
-		t.Errorf("cols = %v, want %v", s.cols, want)
+	if want := map[int]string{0: "name", 1: "email", 2: "phone"}; !reflect.DeepEqual(fakeTypes(s), want) {
+		t.Errorf("types = %v, want %v", fakeTypes(s), want)
 	}
 	_, err = New([]string{"1=name,bogus"}, nil)
 	if err == nil || !strings.Contains(err.Error(), `unknown type "name,bogus"`) {
@@ -113,7 +113,7 @@ func TestNewScrubberErrors(t *testing.T) {
 func TestApplyConsistentAndDistinct(t *testing.T) {
 	s := mustScrubber(t, 1, "1=name")
 	rows := [][]string{{"Ann"}, {"Bob"}, {"Ann"}, {"Cy"}}
-	s.Apply("", rows, false)
+	mustApply(t, s, "", rows, false)
 	if rows[0][0] != rows[2][0] {
 		t.Errorf("same input gave %q and %q", rows[0][0], rows[2][0])
 	}
@@ -122,7 +122,7 @@ func TestApplyConsistentAndDistinct(t *testing.T) {
 	}
 	// Cache is shared across later calls (e.g. other sheets).
 	more := [][]string{{"Bob"}}
-	s.Apply("", more, false)
+	mustApply(t, s, "", more, false)
 	if more[0][0] != rows[1][0] {
 		t.Errorf("cache not shared across Apply calls")
 	}
@@ -131,7 +131,7 @@ func TestApplyConsistentAndDistinct(t *testing.T) {
 func TestApplySeedReproducible(t *testing.T) {
 	run := func(seed int64) [][]string {
 		rows := [][]string{{"a", "x@y.z"}, {"b", "p@q.r"}}
-		mustScrubber(t, seed, "1=name", "2=email").Apply("", rows, false)
+		mustApply(t, mustScrubber(t, seed, "1=name", "2=email"), "", rows, false)
 		return rows
 	}
 	if a, b := run(42), run(42); !reflect.DeepEqual(a, b) {
@@ -145,7 +145,7 @@ func TestApplySeedReproducible(t *testing.T) {
 func TestApplySeedZeroReproducible(t *testing.T) {
 	run := func(seed int64) string {
 		rows := [][]string{{"a"}}
-		mustScrubber(t, seed, "1=name").Apply("", rows, false)
+		mustApply(t, mustScrubber(t, seed, "1=name"), "", rows, false)
 		return rows[0][0]
 	}
 	if a, b := run(0), run(0); a != b {
@@ -173,7 +173,7 @@ func TestApplyOnlyFilled(t *testing.T) {
 	rows := newRows()
 	s := mustScrubber(t, 7, "1=word")
 	s.OnlyFilled = true
-	s.Apply("", rows, false)
+	mustApply(t, s, "", rows, false)
 	for i, c := range cells {
 		changed := rows[i][0] != c
 		if want := i >= 4; changed != want {
@@ -182,7 +182,7 @@ func TestApplyOnlyFilled(t *testing.T) {
 	}
 
 	rows = newRows()
-	mustScrubber(t, 7, "1=word").Apply("", rows, false)
+	mustApply(t, mustScrubber(t, 7, "1=word"), "", rows, false)
 	for i, c := range cells[1:] {
 		if rows[i+1][0] == c {
 			t.Errorf("default: cell %q was not scrubbed", c)
@@ -200,7 +200,7 @@ func TestApplyRowRules(t *testing.T) {
 		{"", "k2", "a@b.c"},
 	}
 	s := mustScrubber(t, 7, "1=name", "3=email", "9=text") // column 9 is out of range
-	s.Apply("", rows, true)
+	mustApply(t, s, "", rows, true)
 	if !reflect.DeepEqual(rows[0], []string{"Name", "Keep", "Email"}) {
 		t.Errorf("header changed: %v", rows[0])
 	}
@@ -216,7 +216,7 @@ func TestApplyRowRules(t *testing.T) {
 
 	// Without skip the header is scrubbed too.
 	hdr := [][]string{{"Name", "Keep", "Email"}}
-	mustScrubber(t, 7, "1=name").Apply("", hdr, false)
+	mustApply(t, mustScrubber(t, 7, "1=name"), "", hdr, false)
 	if hdr[0][0] == "Name" {
 		t.Errorf("header not scrubbed without skip")
 	}
@@ -285,8 +285,8 @@ func TestApplySheetScopedRules(t *testing.T) {
 	}
 	a := [][]string{{"Ann", "x"}}
 	b := [][]string{{"Ann", "x"}}
-	s.Apply("Sheet A", a, false)
-	s.Apply("Sheet B", b, false)
+	mustApply(t, s, "Sheet A", a, false)
+	mustApply(t, s, "Sheet B", b, false)
 	if a[0][0] == "Ann" || len(a[0][1]) != 4 {
 		t.Errorf("global rules on A: %q", a[0])
 	}
@@ -296,9 +296,84 @@ func TestApplySheetScopedRules(t *testing.T) {
 	// The cache is shared: the same original gets the same fake in both scopes' types.
 	c := [][]string{{"x", "x"}}
 	d := [][]string{{"x", "x"}}
-	s.Apply("Sheet A", c, false)
-	s.Apply("Sheet A", d, false)
+	mustApply(t, s, "Sheet A", c, false)
+	mustApply(t, s, "Sheet A", d, false)
 	if c[0][0] != d[0][0] {
 		t.Errorf("same value got different fakes: %q vs %q", c[0][0], d[0][0])
+	}
+}
+
+func mustApply(t *testing.T, s *Scrubber, sheet string, rows [][]string, skipFirst bool) {
+	t.Helper()
+	if err := s.Apply(sheet, rows, skipFirst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeTypes lists the fake type of each global column rule.
+func fakeTypes(s *Scrubber) map[int]string {
+	types := map[int]string{}
+	for col, steps := range s.cols {
+		types[col] = steps[0].(fakeStep).typ //nolint:forcetypeassert // test helper for flag-built rules
+	}
+	return types
+}
+
+func TestStepsRunInOrderPerColumn(t *testing.T) {
+	re, err := RegexReplace(`^(\d+)-(\d+)$`, "$2/$1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mustScrubber(t, 1)
+	for _, rule := range []struct {
+		col   Column
+		steps []Step
+	}{
+		{Column{Index: 1}, []Step{Replace("a", "1-2"), re}},
+		{Column{Header: "Note"}, []Step{Replace("x", "y")}},
+	} {
+		if err := s.AddRule("", rule.col, rule.steps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := [][]string{{"id", "Note"}, {"a", "xx"}, {"", "x"}}
+	mustApply(t, s, "S", rows, true)
+	if want := [][]string{{"id", "Note"}, {"2/1", "yy"}, {"", "y"}}; !reflect.DeepEqual(rows, want) {
+		t.Errorf("rows = %v, want %v", rows, want)
+	}
+}
+
+func TestHeaderRuleErrorsAndSheetOverride(t *testing.T) {
+	rows := func() [][]string { return [][]string{{"A", "B", "B"}, {"x", "x", "x"}} }
+	add := func(s *Scrubber, ref string, col Column, steps ...Step) {
+		t.Helper()
+		if err := s.AddRule(ref, col, steps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, col := range map[string]Column{"missing": {Header: "Nope"}, "ambiguous": {Header: "B"}} {
+		s := mustScrubber(t, 1)
+		add(s, "", col, Replace("x", "y"))
+		if err := s.Apply("S", rows(), false); err == nil {
+			t.Errorf("%s header: expected error", name)
+		}
+	}
+	s := mustScrubber(t, 1)
+	add(s, "", Column{Header: "A"}, Replace("x", "y"))
+	add(s, "", Column{Index: 1}, Replace("x", "z"))
+	if err := s.Apply("S", rows(), false); err == nil || !strings.Contains(err.Error(), "same column") {
+		t.Errorf("name and index on one column: err = %v", err)
+	}
+	// A sheet rule by index replaces the file-level rule given by header name.
+	s = mustScrubber(t, 1)
+	add(s, "", Column{Header: "A"}, Replace("x", "y"))
+	add(s, "S", Column{Index: 1}) // empty steps disable it
+	if err := s.Bind(map[string]string{"S": "S"}); err != nil {
+		t.Fatal(err)
+	}
+	got := rows()
+	mustApply(t, s, "S", got, false)
+	if got[1][0] != "x" {
+		t.Errorf("sheet rule should disable the global one, got %v", got[1])
 	}
 }

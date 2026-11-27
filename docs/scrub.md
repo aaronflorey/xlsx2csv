@@ -86,6 +86,8 @@ xlsx2csv --scrub "'Q1 Sales'!2=date:%Y" book.xlsx                 # quoted name 
 | `--only-filled` | `false` | Only scrub cells that are filled in. Cells that are empty or hold only spaces and tabs are left as is, whitespace included. Without it, only a completely empty cell is skipped. |
 | `--seed <n>` | random | Seed for reproducible fake data. See [Reproducible output](#reproducible-output). |
 
+Running many workbooks or many rules? Put them in one [Pkl config file](config.md) instead of repeated `--scrub` calls; [Moving from command-line flags](config.md#moving-from-command-line-flags) maps each flag.
+
 ## Fake data types
 
 Every type is shown below as a complete command. Each example scrubs column 1 of a sheet whose first data cell is `Ann Lee`, keeps the header with `--skip`, and uses `--seed 42`. The "Result" column is the value that replaced `Ann Lee`.
