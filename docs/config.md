@@ -37,7 +37,7 @@ files {
 }
 ```
 
-Use `steps.replace(find, replacement)`, `steps.regex(pattern, replacement)` and `steps.fake(kind)` inside a column's block; they must be imported from `xlsx2csv:/steps.pkl`. A date format goes on the step: `(steps.fake("date")) { format = "%d/%m/%Y" }`.
+Use `steps.replace(find, replacement)`, `steps.regex(pattern, replacement)`, `steps.fake(kind)` and `steps.date(format)` inside a column's block; they must be imported from `xlsx2csv:/steps.pkl`. A date format goes on the step: `(steps.fake("date")) { format = "%d/%m/%Y" }`.
 
 Shortcuts built on `regex`:
 
@@ -49,6 +49,12 @@ Numeric helpers (bounds are inclusive; cells are parsed as plain numbers, so `1,
 - `steps.min(x)` empties cells that are not numbers or are below `x`; other cells stay as written: `steps.min(100)`.
 - `steps.max(x)` empties cells that are not numbers or are above `x`: `steps.max(10)`.
 - `steps.clamp(lo, hi)` empties non-numbers and moves out-of-range numbers to the nearest bound (`lo` must not exceed `hi`): `steps.clamp(0, 9.5)` turns `12` into `9.5`.
+
+Dates:
+
+- `steps.date(format)` rewrites every date in the column in one format, using the same `%` codes as `fake` (`%Y-%m-%d`, `%d/%m/%Y %H:%M`, `%F`, ...). Excel date cells are read from the date Excel stores, whatever their display format, so day/month order and the century are never guessed. Plain numbers are read as Excel date serials (`45296` is 2024-01-05).
+- Dates typed as text need `from` formats, tried in order: `(steps.date("%Y-%m-%d")) { from { "%d/%m/%Y"; "%b %e, %Y" } }`. Day, month and 12-hour fields accept one or two digits, so `%d/%m/%Y` reads `5/1/2024`. Literal text in a `from` format must not contain digits or words like `Jan`.
+- Cells that are neither a date nor match a `from` format become empty.
 
 ## Settings
 
@@ -193,7 +199,7 @@ local birthDate: Steps = new { (steps.fake("date")) { format = "%d/%m/%Y" } }
 files { new { input = "births.xlsx"; columns { [2] = birthDate } } }
 ```
 
-`Step` (singular) is the abstract base class of the step types, so `local x: Step = new { ... }` fails with `Cannot tell which parent to amend`. Leave a single step untyped, as in `shortDate` above, or type it `Config.Fake`, `Config.Replace` or `Config.RegexReplace`.
+`Step` (singular) is the abstract base class of the step types, so `local x: Step = new { ... }` fails with `Cannot tell which parent to amend`. Leave a single step untyped, as in `shortDate` above, or type it `Config.Fake`, `Config.Replace`, `Config.RegexReplace` or `Config.Date`.
 
 ## Overriding from the command line
 

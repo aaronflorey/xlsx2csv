@@ -79,6 +79,11 @@ type fakeSpec struct {
 	Format *string `pkl:"format"`
 }
 
+type dateSpec struct {
+	Format string   `pkl:"format"`
+	From   []string `pkl:"from"`
+}
+
 type boundsSpec struct {
 	Min   *float64 `pkl:"min"`
 	Max   *float64 `pkl:"max"`
@@ -120,6 +125,7 @@ func evaluate(ctx context.Context, abs string, over Overrides) (*configSpec, err
 		pkl.RegisterMappingFor[regexSpec]("xlsx2csv.Config#RegexReplace")
 		pkl.RegisterMappingFor[fakeSpec]("xlsx2csv.Config#Fake")
 		pkl.RegisterMappingFor[boundsSpec]("xlsx2csv.Config#Bounds")
+		pkl.RegisterMappingFor[dateSpec]("xlsx2csv.Config#Date")
 	})
 	props := map[string]string{}
 	var src strings.Builder
@@ -263,6 +269,8 @@ func buildSteps(list []any) ([]scrub.Step, error) {
 			steps[i], err = scrub.Fake(s.Kind, s.Format)
 		case boundsSpec:
 			steps[i] = scrub.Bounds(s.Min, s.Max, s.Clamp)
+		case dateSpec:
+			steps[i], err = scrub.Date(s.Format, s.From)
 		default:
 			err = fmt.Errorf("unsupported step %T", item)
 		}

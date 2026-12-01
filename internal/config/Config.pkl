@@ -110,6 +110,14 @@ class Bounds extends Step {
   clamp: Boolean(min != null || max != null, !this || (min != null && max != null)) = false
 }
 
+/// Rewrites dates in [format] (strftime codes, e.g. "%Y-%m-%d"). Cells Excel
+/// stores as dates or numbers are read as dates; text is parsed with the
+/// [from] formats, first match wins. Anything else becomes empty.
+class Date extends Step {
+  format: String(!isEmpty)
+  from: Listing<String(!isEmpty)>
+}
+
 /// Replace the value with fake data (same generators as `--scrub`).
 class Fake extends Step {
   kind: FakeKind

@@ -21,6 +21,10 @@ function `null`(): Config.RegexReplace = empty()
 function extract(pattern: String): Config.RegexReplace =
   regex("(?s)^.*?(?:" + pattern + ").*$", "${1}")
 
+/// Rewrites dates as `fmt`, e.g. "%Y-%m-%d"; set `from` to also parse dates
+/// typed as text: `(steps.date("%Y-%m-%d")) { from { "%d/%m/%Y" } }`.
+function date(fmt: String): Config.Date = new { format = fmt }
+
 function fake(what: Config.FakeKind): Config.Fake = new { kind = what }
 
 /// Empties cells that are not numbers or are below `x`; others stay as written.

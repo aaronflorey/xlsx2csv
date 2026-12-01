@@ -253,6 +253,24 @@ files { new {
 	}
 }
 
+func TestDateStep(t *testing.T) {
+	out, err := run(t, `
+outputDir = "out"
+skipHeader = true
+files { new {
+  input = "a.xlsx"
+  select { "Orders" }
+  columns { ["Placed"] { (steps.date("%d/%m/%Y")) { from { "%Y-%m-%d" } } } }
+} }
+`, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Name,Status,Placed\nAnn,Cancelled,06/05/2024\n"; out["out/a_Orders.csv"] != want {
+		t.Errorf("orders = %q, want %q", out["out/a_Orders.csv"], want)
+	}
+}
+
 func TestOverridesReplaceTopLevelValues(t *testing.T) {
 	dir := t.TempDir()
 	seed := int64(7)
@@ -286,6 +304,7 @@ select { "Customers" }
 		"unknown header": {file(`columns { ["Nope"] { steps.replace("a", "b") } }`), `no column has the header "Nope"`},
 		"name and index": {file(`columns { ["Name"] { steps.replace("a", "b") } [1] { steps.replace("a", "c") } }`), "same column"},
 		"clamp reversed": {file(`columns { [1] { steps.clamp(5, 1) } }`), "min"},
+		"bad date from":  {file(`columns { [1] { (steps.date("%F")) { from { "%Q" } } } }`), "column 1"},
 		"unknown sheet":  {file(`sheets { ["Nope"] { fileName = "x" } }`), `unknown sheet "Nope"`},
 		"delete zero":    {file(`sheets { ["Customers"] { deleteRows = 0 } }`), "this > 0"},
 		"delete in list": {file(`sheets { ["Customers"] { deleteRows = new Listing { 1; 0 } } }`), "this > 0"},
