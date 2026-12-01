@@ -94,3 +94,34 @@ func renderFormat(tokens []formatToken, t time.Time) string {
 	}
 	return b.String()
 }
+
+var literalProbe = time.Date(2002, 12, 31, 23, 59, 59, 0, time.FixedZone("", 3600))
+
+// parseLayout turns a strftime-style format into a Go layout for time.Parse.
+// Months, days and 12-hour hours accept one or two digits.
+func parseLayout(format string) (string, error) {
+	if format == "" {
+		return "", errors.New("empty format")
+	}
+	tokens, err := parseFormat(format)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, tok := range tokens {
+		switch tok.layout {
+		case "":
+			// Go would read digits or words like "Jan" in a literal as layout
+			// elements; formatting two unlike times exposes any such element.
+			if (time.Time{}).Format(tok.literal) != tok.literal || literalProbe.Format(tok.literal) != tok.literal {
+				return "", fmt.Errorf("literal text %q cannot be parsed", tok.literal)
+			}
+			b.WriteString(tok.literal)
+		case "01", "02", "03":
+			b.WriteString(tok.layout[1:])
+		default:
+			b.WriteString(tok.layout)
+		}
+	}
+	return b.String(), nil
+}

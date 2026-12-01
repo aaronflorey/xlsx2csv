@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"xlsx2csv/internal/scrub"
 
 	"github.com/xuri/excelize/v2"
@@ -425,4 +426,48 @@ func TestSheetEdits(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+func TestDateStepReadsStoredDates(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "d.xlsx")
+	f := excelize.NewFile()
+	when := time.Date(1915, 1, 15, 13, 30, 0, 0, time.UTC)
+	custom := "dd/mm/yyyy"
+	short, _ := f.NewStyle(&excelize.Style{NumFmt: 14}) // shown by excelize as 01-15-15
+	own, _ := f.NewStyle(&excelize.Style{CustomNumFmt: &custom})
+	for _, c := range []struct {
+		cell  string
+		value any
+		style int
+	}{
+		{"A1", "Junk", 0},
+		{"A2", "When", 0},
+		{"A3", when, short},
+		{"A4", when, own},
+		{"A5", "15/01/1915", 0},
+		{"A6", "soon", 0},
+	} {
+		must(t, f.SetCellValue("Sheet1", c.cell, c.value))
+		if c.style != 0 {
+			must(t, f.SetCellStyle("Sheet1", c.cell, c.cell, c.style))
+		}
+	}
+	must(t, f.SaveAs(path))
+	must(t, f.Close())
+
+	sc, err := scrub.New(nil, nil)
+	must(t, err)
+	step, err := scrub.Date("%Y-%m-%d %H:%M", []string{"%d/%m/%Y"})
+	must(t, err)
+	must(t, sc.AddRule("", scrub.Column{Header: "When"}, []scrub.Step{step}))
+	_, err = Convert(path, Options{
+		OutputDir: dir, Delimiter: ',', Scrubber: sc, SkipFirst: true,
+		SheetEdits: map[string]SheetEdit{"Sheet1": {SkipRows: 1}},
+	})
+	must(t, err)
+	want := "When\n1915-01-15 13:30\n1915-01-15 13:30\n1915-01-15 00:00\n\n"
+	if got := readFile(t, filepath.Join(dir, "d_Sheet1.csv")); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }

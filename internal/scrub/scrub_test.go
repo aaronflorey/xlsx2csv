@@ -305,7 +305,7 @@ func TestApplySheetScopedRules(t *testing.T) {
 
 func mustApply(t *testing.T, s *Scrubber, sheet string, rows [][]string, skipFirst bool) {
 	t.Helper()
-	if err := s.Apply(sheet, rows, skipFirst); err != nil {
+	if err := s.Apply(sheet, rows, nil, skipFirst); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -354,14 +354,14 @@ func TestHeaderRuleErrorsAndSheetOverride(t *testing.T) {
 	for name, col := range map[string]Column{"missing": {Header: "Nope"}, "ambiguous": {Header: "B"}} {
 		s := mustScrubber(t, 1)
 		add(s, "", col, Replace("x", "y"))
-		if err := s.Apply("S", rows(), false); err == nil {
+		if err := s.Apply("S", rows(), nil, false); err == nil {
 			t.Errorf("%s header: expected error", name)
 		}
 	}
 	s := mustScrubber(t, 1)
 	add(s, "", Column{Header: "A"}, Replace("x", "y"))
 	add(s, "", Column{Index: 1}, Replace("x", "z"))
-	if err := s.Apply("S", rows(), false); err == nil || !strings.Contains(err.Error(), "same column") {
+	if err := s.Apply("S", rows(), nil, false); err == nil || !strings.Contains(err.Error(), "same column") {
 		t.Errorf("name and index on one column: err = %v", err)
 	}
 	// A sheet rule by index replaces the file-level rule given by header name.
@@ -392,9 +392,34 @@ func TestBoundsStep(t *testing.T) {
 	s := mustScrubber(t, 1)
 	for _, tc := range tests {
 		for in, want := range tc.in {
-			if got := tc.step.apply(s, in); got != want {
+			if got := tc.step.apply(s, in, in); got != want {
 				t.Errorf("%s: %q -> %q, want %q", tc.name, in, got, want)
 			}
+		}
+	}
+}
+
+func TestDateStep(t *testing.T) {
+	s := mustScrubber(t, 1)
+	step, err := Date("%d/%m/%Y", []string{"%Y-%m-%d", "%b %e, %Y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ in, stored, want string }{
+		{"2024-1-5", "2024-1-5", "05/01/2024"}, // text, unpadded
+		{"Jan  5, 2024", "Jan  5, 2024", "05/01/2024"},
+		{"01-05-24", "45296", "05/01/2024"}, // date cell: serial wins over the displayed text
+		{"45296", "45296", "05/01/2024"},    // General-format number
+		{"2024-13-01", "2024-13-01", ""},    // not a date
+		{"-1", "-1", ""},
+	} {
+		if got := step.apply(s, c.in, c.stored); got != c.want {
+			t.Errorf("%q (stored %q) -> %q, want %q", c.in, c.stored, got, c.want)
+		}
+	}
+	for _, from := range []string{"%d Jan", "%Y 2024", ""} {
+		if _, err := Date("%F", []string{from}); err == nil {
+			t.Errorf("from %q should be rejected", from)
 		}
 	}
 }

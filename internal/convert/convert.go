@@ -85,6 +85,14 @@ func Convert(path string, opts Options) (written []string, err error) {
 	if err != nil {
 		return nil, err
 	}
+	readStored := opts.Scrubber != nil && opts.Scrubber.NeedsStored()
+	if readStored {
+		props, err := f.GetWorkbookProps()
+		if err != nil {
+			return nil, fmt.Errorf("read workbook properties: %w", err)
+		}
+		opts.Scrubber.Date1904 = props.Date1904 != nil && *props.Date1904
+	}
 	if err := os.MkdirAll(opts.OutputDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create output directory: %w", err)
 	}
@@ -107,8 +115,15 @@ func Convert(path string, opts Options) (written []string, err error) {
 		edit := edits[sheet]
 		rows = edit.dropRows(rows)
 		fitRows(rows)
+		var stored [][]string
+		if readStored {
+			if stored, err = f.GetRows(sheet, excelize.Options{RawCellValue: true}); err != nil {
+				return written, fmt.Errorf("read sheet %q: %w", sheet, err)
+			}
+			stored = edit.dropRows(stored)
+		}
 		if opts.Scrubber != nil {
-			if err := opts.Scrubber.Apply(sheet, rows, opts.SkipFirst); err != nil {
+			if err := opts.Scrubber.Apply(sheet, rows, stored, opts.SkipFirst); err != nil {
 				return written, fmt.Errorf("scrub sheet %q: %w", sheet, err)
 			}
 		}

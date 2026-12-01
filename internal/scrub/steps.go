@@ -1,21 +1,29 @@
 package scrub
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/xuri/excelize/v2"
 )
 
 // Step turns one cell value into another. A column's steps run in order.
+// stored is the cell's value as saved in the workbook (a date cell holds its
+// serial number) until a step changes the cell; from then on it equals in.
 type Step interface {
-	apply(s *Scrubber, in string) string
+	apply(s *Scrubber, in, stored string) string
 }
 
 // run feeds value through steps in order.
-func (s *Scrubber) run(steps []Step, value string) string {
+func (s *Scrubber) run(steps []Step, value, stored string) string {
 	for _, step := range steps {
-		value = step.apply(s, value)
+		if next := step.apply(s, value, stored); next != value {
+			value, stored = next, next
+		}
 	}
 	return value
 }
@@ -26,7 +34,7 @@ type fakeStep struct {
 	format []formatToken // date types only; nil means the default layout
 }
 
-func (f fakeStep) apply(s *Scrubber, in string) string { return s.fake(f.typ, f.format, in) }
+func (f fakeStep) apply(s *Scrubber, in, _ string) string { return s.fake(f.typ, f.format, in) }
 
 // Fake returns a step that replaces the value with fake data of the given
 // type. Only date types take a format (see parseFormat).
@@ -46,7 +54,7 @@ func Fake(typ string, format *string) (Step, error) {
 
 type replaceStep struct{ find, replacement string }
 
-func (r replaceStep) apply(_ *Scrubber, in string) string {
+func (r replaceStep) apply(_ *Scrubber, in, _ string) string {
 	return strings.ReplaceAll(in, r.find, r.replacement)
 }
 
@@ -58,7 +66,7 @@ type regexStep struct {
 	replacement string
 }
 
-func (r regexStep) apply(_ *Scrubber, in string) string {
+func (r regexStep) apply(_ *Scrubber, in, _ string) string {
 	return r.re.ReplaceAllString(in, r.replacement)
 }
 
@@ -77,7 +85,7 @@ type boundsStep struct {
 	clamp    bool
 }
 
-func (b boundsStep) apply(_ *Scrubber, in string) string {
+func (b boundsStep) apply(_ *Scrubber, in, _ string) string {
 	v, err := strconv.ParseFloat(strings.TrimSpace(in), 64)
 	if err != nil {
 		return ""
@@ -100,3 +108,55 @@ func (b boundsStep) apply(_ *Scrubber, in string) string {
 // (nil means unbounded). Non-numbers become empty; out-of-range numbers become
 // empty, or the nearest bound when clamp is set.
 func Bounds(lo, hi *float64, clamp bool) Step { return boundsStep{lo, hi, clamp} }
+
+// maxSerial is the day after 9999-12-31, Excel's last date.
+const maxSerial = 2958466
+
+type dateStep struct {
+	format []formatToken
+	from   []string // Go layouts for text cells, tried in order
+}
+
+// Date cells are read from their stored serial, not the displayed text:
+// excelize shows Excel's default short date as mm-dd-yy, losing the century.
+func (d dateStep) apply(s *Scrubber, in, stored string) string {
+	if in == stored { // text, a General-format number, or changed by an earlier step
+		for _, layout := range d.from {
+			if t, err := time.Parse(layout, strings.TrimSpace(in)); err == nil {
+				return renderFormat(d.format, t)
+			}
+		}
+	}
+	serial, err := strconv.ParseFloat(strings.TrimSpace(stored), 64)
+	if err != nil || !(serial >= 0 && serial < maxSerial) {
+		return ""
+	}
+	t, err := excelize.ExcelDateToTime(serial, s.Date1904)
+	if err != nil {
+		return ""
+	}
+	return renderFormat(d.format, t)
+}
+
+// Date returns a step that writes dates in format (strftime codes, see
+// parseFormat). Cells stored as numbers, which includes Excel date cells, are
+// read as Excel dates; text is parsed with the from formats, first match
+// wins. Anything else becomes empty.
+func Date(format string, from []string) (Step, error) {
+	if format == "" {
+		return nil, errors.New("empty format")
+	}
+	tokens, err := parseFormat(format)
+	if err != nil {
+		return nil, err
+	}
+	step := dateStep{format: tokens}
+	for _, f := range from {
+		layout, err := parseLayout(f)
+		if err != nil {
+			return nil, fmt.Errorf("from %q: %w", f, err)
+		}
+		step.from = append(step.from, layout)
+	}
+	return step, nil
+}

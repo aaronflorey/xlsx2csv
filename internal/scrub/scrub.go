@@ -131,6 +131,9 @@ type Scrubber struct {
 	// unchanged. When false, only a literal "" is skipped.
 	OnlyFilled bool
 
+	// Date1904 reads date serials with the 1904 epoch of some Mac workbooks.
+	Date1904 bool
+
 	ruleSet                     // global rules
 	scoped  []scopedRules       // rules by raw sheet ref, in first-seen order
 	sheets  map[string]*ruleSet // sheet name -> its scoped rules, which override the global ones (see Bind)
@@ -352,8 +355,9 @@ func TypeNames() []string {
 // skipFirst is true the first row (the header) is left untouched. Empty cells
 // and columns beyond a row's width are left alone, as are space- or tab-only
 // cells when OnlyFilled is set. Header-named columns are located in the
-// original first row.
-func (s *Scrubber) Apply(sheet string, rows [][]string, skipFirst bool) error {
+// original first row. stored holds the same rows as saved in the workbook
+// (see NeedsStored); it may be nil.
+func (s *Scrubber) Apply(sheet string, rows, stored [][]string, skipFirst bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -375,11 +379,39 @@ func (s *Scrubber) Apply(sheet string, rows [][]string, skipFirst bool) error {
 		}
 		for _, col := range order {
 			if col < len(row) && s.shouldScrub(row[col]) {
-				row[col] = s.run(rules[col], row[col])
+				orig := row[col]
+				if i < len(stored) && col < len(stored[i]) {
+					orig = stored[i][col]
+				}
+				row[col] = s.run(rules[col], row[col], orig)
 			}
 		}
 	}
 	return nil
+}
+
+// NeedsStored reports whether any step reads stored cell values, so Apply
+// should be given them.
+func (s *Scrubber) NeedsStored() bool {
+	sets := make([]ruleSet, 1, 1+len(s.scoped))
+	sets[0] = s.ruleSet
+	for _, sc := range s.scoped {
+		sets = append(sets, sc.rules)
+	}
+	isDate := func(st Step) bool { _, ok := st.(dateStep); return ok }
+	for _, rs := range sets {
+		for steps := range maps.Values(rs.cols) {
+			if slices.ContainsFunc(steps, isDate) {
+				return true
+			}
+		}
+		for steps := range maps.Values(rs.names) {
+			if slices.ContainsFunc(steps, isDate) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Scrubber) shouldScrub(cell string) bool {
