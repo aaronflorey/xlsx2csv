@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"xlsx2csv/internal/scrub"
+
+	"github.com/aaronflorey/xlsx2csv/internal/scrub"
 
 	"github.com/xuri/excelize/v2"
 )

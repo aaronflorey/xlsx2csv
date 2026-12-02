@@ -1,4 +1,4 @@
-module xlsx2csv
+module github.com/aaronflorey/xlsx2csv
 
 go 1.27.4
 

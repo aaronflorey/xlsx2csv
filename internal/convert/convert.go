@@ -11,7 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"xlsx2csv/internal/scrub"
+
+	"github.com/aaronflorey/xlsx2csv/internal/scrub"
 
 	"github.com/xuri/excelize/v2"
 )

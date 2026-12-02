@@ -7,7 +7,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"xlsx2csv/internal/cli"
+
+	"github.com/aaronflorey/xlsx2csv/internal/cli"
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".

@@ -12,8 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"xlsx2csv/internal/convert"
-	"xlsx2csv/internal/scrub"
+
+	"github.com/aaronflorey/xlsx2csv/internal/convert"
+	"github.com/aaronflorey/xlsx2csv/internal/scrub"
 
 	"github.com/apple/pkl-go/pkl"
 )

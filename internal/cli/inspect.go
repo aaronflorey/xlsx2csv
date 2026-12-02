@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"text/tabwriter"
-	"xlsx2csv/internal/convert"
+
+	"github.com/aaronflorey/xlsx2csv/internal/convert"
 
 	"github.com/spf13/cobra"
 	"github.com/xuri/excelize/v2"

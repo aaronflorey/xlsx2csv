@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"xlsx2csv/internal/config"
-	"xlsx2csv/internal/convert"
-	"xlsx2csv/internal/scrub"
+
+	"github.com/aaronflorey/xlsx2csv/internal/config"
+	"github.com/aaronflorey/xlsx2csv/internal/convert"
+	"github.com/aaronflorey/xlsx2csv/internal/scrub"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"

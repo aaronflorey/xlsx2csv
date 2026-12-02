@@ -10,7 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"xlsx2csv/internal/convert"
+
+	"github.com/aaronflorey/xlsx2csv/internal/convert"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -326,11 +327,33 @@ func TestDocsExampleLoads(t *testing.T) {
 	if _, err := exec.LookPath("pkl"); err != nil {
 		t.Skip("pkl not installed")
 	}
-	jobs, err := Load(context.Background(), filepath.Join("..", "..", "docs", "examples", "xlsx2csv.pkl"), Overrides{})
+	// The examples import the schema from GitHub; check them against this
+	// checkout's schema, served by the binary, instead.
+	examples, err := os.OpenRoot(filepath.Join("..", "..", "docs", "examples"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 2 || !strings.HasSuffix(jobs[1].Input, filepath.Join("docs", "examples", "data", "legacy.xlsx")) {
+	defer func() { _ = examples.Close() }()
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	for _, name := range []string{"xlsx2csv.pkl", "pii.pkl"} {
+		src, err := examples.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = []byte(strings.ReplaceAll(string(src), "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/", "xlsx2csv:/"))
+		if err := dir.WriteFile(name, src, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := Load(context.Background(), filepath.Join(dir.Name(), "xlsx2csv.pkl"), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 || !strings.HasSuffix(jobs[1].Input, filepath.Join("data", "legacy.xlsx")) {
 		t.Errorf("jobs = %+v", jobs)
 	}
 }

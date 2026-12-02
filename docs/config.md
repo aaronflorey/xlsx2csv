@@ -13,12 +13,12 @@ A complete example is in [examples/xlsx2csv.pkl](examples/xlsx2csv.pkl), with re
 
 ## Writing a config
 
-Start from the schema built into the binary. Relative imports (`import "pii.pkl"`) work from the config's directory.
+Start from the schema in this repository; Pkl fetches it when the config loads, so the config must import `Config.pkl` and `steps.pkl` from the same URL. Relative imports (`import "pii.pkl"`) work from the config's directory.
 
 ```pkl
-amends "xlsx2csv:/Config.pkl"
+amends "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/Config.pkl"
 
-import "xlsx2csv:/steps.pkl"
+import "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/steps.pkl"
 
 outputDir = "out"
 skipHeader = true
@@ -37,7 +37,7 @@ files {
 }
 ```
 
-Use `steps.replace(find, replacement)`, `steps.regex(pattern, replacement)`, `steps.fake(kind)` and `steps.date(format)` inside a column's block; they must be imported from `xlsx2csv:/steps.pkl`. A date format goes on the step: `(steps.fake("date")) { format = "%d/%m/%Y" }`.
+Use `steps.replace(find, replacement)`, `steps.regex(pattern, replacement)`, `steps.fake(kind)` and `steps.date(format)` inside a column's block; they must be imported from `https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/steps.pkl`. A date format goes on the step: `(steps.fake("date")) { format = "%d/%m/%Y" }`.
 
 Shortcuts built on `regex`:
 
@@ -149,9 +149,9 @@ xlsx2csv --skip --only-filled --scrub '1!2=date:%d-%b-%y' --sheet-name '1!people
 is, as a config:
 
 ```pkl
-amends "xlsx2csv:/Config.pkl"
+amends "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/Config.pkl"
 
-import "xlsx2csv:/steps.pkl"
+import "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/steps.pkl"
 
 outputDir = "out"
 skipHeader = true
@@ -191,7 +191,7 @@ files {
 }
 ```
 
-A whole list of steps is a `Steps` value. In a config that amends `xlsx2csv:/Config.pkl`, write `Steps` directly; in another module (such as [examples/pii.pkl](examples/pii.pkl)), `import "xlsx2csv:/Config.pkl"` and write `Config.Steps`. Assign it with `=`:
+A whole list of steps is a `Steps` value. In a config that amends `https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/Config.pkl`, write `Steps` directly; in another module (such as [examples/pii.pkl](examples/pii.pkl)), `import "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/Config.pkl"` and write `Config.Steps`. Assign it with `=`:
 
 ```pkl
 local birthDate: Steps = new { (steps.fake("date")) { format = "%d/%m/%Y" } }

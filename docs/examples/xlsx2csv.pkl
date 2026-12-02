@@ -1,6 +1,6 @@
-amends "xlsx2csv:/Config.pkl"
+amends "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/Config.pkl"
 
-import "xlsx2csv:/steps.pkl"
+import "https://raw.githubusercontent.com/aaronflorey/xlsx2csv/main/internal/config/steps.pkl"
 
 import "pii.pkl"
 

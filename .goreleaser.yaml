@@ -1,0 +1,25 @@
+version: 2
+
+project_name: xlsx2csv
+
+builds:
+  - main: ./cmd/xlsx2csv
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags: -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  # release-actions creates the draft and publishes it once uploads finish.
+  draft: true
+  use_existing_draft: true
+  mode: keep-existing

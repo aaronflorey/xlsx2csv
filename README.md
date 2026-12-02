@@ -2,7 +2,20 @@
 
 Convert every sheet of an `.xlsx` file into its own CSV file.
 
-    go install ./cmd/xlsx2csv       # or: mise run build  (writes bin/xlsx2csv)
+## Install
+
+Install a release binary with [bin](https://github.com/aaronflorey/bin), or
+download one for Linux, macOS or Windows from
+[GitHub Releases](https://github.com/aaronflorey/xlsx2csv/releases):
+
+    bin install github.com/aaronflorey/xlsx2csv
+
+Or build it from source with Go:
+
+    go install github.com/aaronflorey/xlsx2csv/cmd/xlsx2csv@latest
+
+## Usage
+
     xlsx2csv [flags] <file.xlsx>
     xlsx2csv [flags] --config <file.pkl>
     xlsx2csv --version
@@ -68,13 +81,6 @@ sheet name or 1-based index and defaults to the first sheet.
 `45`-`47` are dates) or a quoted custom format code such as `"dd/mm/yyyy"`.
 Values are quoted so leading, trailing and non-breaking spaces show.
 
-## Development
-
-    mise run setup    # install tools, dependencies and git hooks
-    mise run build    # build bin/xlsx2csv
-    mise run test     # go test ./...
-    mise run check    # lint and format checks (hk)
-
 ## Scrubbing
 
 `--scrub 1=name --scrub 3=email` replaces those columns with fake data from
@@ -89,3 +95,18 @@ Prefix a rule with a sheet name or 1-based index to scrub only that sheet:
 `--scrub People!3=email` or `--scrub 2!1=name`. A sheet rule overrides the
 global rule for the same column on that sheet. See [docs/scrub.md](docs/scrub.md).
 To replace a series of `xlsx2csv` calls with one file, see [docs/config.md](docs/config.md).
+
+## Development
+
+    mise run setup    # install tools, dependencies and git hooks
+    mise run build    # build bin/xlsx2csv
+    mise run test     # go test ./...
+    mise run check    # lint and format checks (hk)
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org).
+[release-please](https://github.com/googleapis/release-please) opens a release
+pull request from them; merging it publishes the release binaries.
+
+## License
+
+[MIT](LICENSE)
