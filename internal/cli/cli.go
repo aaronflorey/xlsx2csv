@@ -16,11 +16,7 @@ import (
 
 // NewRootCmd builds the xlsx2csv command; version is shown by --version.
 func NewRootCmd(version string) *cobra.Command {
-	v := viper.New()
-	v.SetEnvPrefix("XLSX2CSV")
-	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
-	v.AutomaticEnv()
-
+	v := newViper()
 	cmd := &cobra.Command{
 		Use:   "xlsx2csv [flags] <file.xlsx> | --config <file.pkl>",
 		Short: "Convert every sheet of an .xlsx file to its own CSV file",
@@ -58,7 +54,18 @@ func NewRootCmd(version string) *cobra.Command {
 	f.String("config", "", "convert the workbooks described by a Pkl config file instead of <file.xlsx> (see docs/config.md; needs the pkl binary); -o, -d, -p and --seed override its top-level values")
 	f.Int64("seed", 0, "seed for reproducible fake data (default: random)")
 	cobra.CheckErr(v.BindPFlags(f))
+	cmd.CompletionOptions.DisableDefaultCmd = true
+	cmd.AddCommand(newInspectCmd())
 	return cmd
+}
+
+// newViper reads flags and their XLSX2CSV_<FLAG> environment variables.
+func newViper() *viper.Viper {
+	v := viper.New()
+	v.SetEnvPrefix("XLSX2CSV")
+	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+	v.AutomaticEnv()
+	return v
 }
 
 // runFile converts one workbook as described by the flags.

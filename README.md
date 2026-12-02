@@ -50,6 +50,24 @@ Sheets without a custom name keep their automatic name, with `_2`, `_3`, ... if
 it would clash with a custom one. In an environment variable
 (`XLSX2CSV_SHEET_NAME`), prefer the index form since values are split on spaces.
 
+## Inspecting a row
+
+`xlsx2csv inspect [-s <sheet>] [-p <password>] <file.xlsx> <row>` prints each
+cell of a 1-based row as it is read from the workbook: its type, the value
+written to the CSV, the stored value, its number format and any formula. Use it
+to see why a cell converts the way it does, for example whether a date is a real
+Excel date (a number such as `45306` with a date format) or text. `-s` takes a
+sheet name or 1-based index and defaults to the first sheet.
+
+    $ xlsx2csv inspect report.xlsx 2
+    CELL  TYPE               VALUE         RAW           FORMAT        FORMULA
+    A2    s (shared string)  "2024-01-15"  "2024-01-15"  0
+    B2    n (number)         "01-15-24"    "45306"       14
+
+`FORMAT` is a built-in number format id (`0` is General; `14`-`22` and
+`45`-`47` are dates) or a quoted custom format code such as `"dd/mm/yyyy"`.
+Values are quoted so leading, trailing and non-breaking spaces show.
+
 ## Development
 
     mise run setup    # install tools, dependencies and git hooks

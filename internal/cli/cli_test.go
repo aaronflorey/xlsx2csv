@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -290,5 +291,37 @@ func TestConfigOutputDirFlagOverridesTopLevel(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(dir, "flagdir", "book_Sheet1.csv")); got != "a;b\n" {
 		t.Errorf("-d should win: got %q", got)
+	}
+}
+
+func TestInspectRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.xlsx")
+	f := excelize.NewFile()
+	must(t, f.SetSheetName("Sheet1", "People"))
+	_, err := f.NewSheet("Other")
+	must(t, err)
+	short, err := f.NewStyle(&excelize.Style{NumFmt: 14})
+	must(t, err)
+	must(t, f.SetSheetRow("People", "A2", &[]any{"2024-01-15 ", time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)}))
+	must(t, f.SetCellStyle("People", "B2", "B2", short))
+	must(t, f.SaveAs(path))
+	must(t, f.Close())
+
+	var out strings.Builder
+	cmd := NewRootCmd("test")
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"inspect", "-s", "1", path, "2"})
+	must(t, cmd.Execute())
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 ||
+		strings.Join(strings.Fields(lines[1]), " ") != `A2 s (shared string) "2024-01-15 " "2024-01-15 " 0` ||
+		strings.Join(strings.Fields(lines[2]), " ") != `B2 n (number) "01-15-24" "45306" 14` {
+		t.Errorf("output:\n%s", out.String())
+	}
+
+	bad := NewRootCmd("test")
+	bad.SetArgs([]string{"inspect", path, "9"})
+	if err := bad.Execute(); err == nil || !strings.Contains(err.Error(), `sheet "People" has 2 rows`) {
+		t.Errorf("err = %v", err)
 	}
 }
