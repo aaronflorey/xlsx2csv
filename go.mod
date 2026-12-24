@@ -3,8 +3,8 @@ module github.com/aaronflorey/xlsx2csv
 go 1.27.4
 
 require (
-	github.com/apple/pkl-go v0.14.0
-	github.com/brianvoe/gofakeit/v7 v7.18.11
+	github.com/apple/pkl-go v0.15.0
+	github.com/brianvoe/gofakeit/v7 v7.19.2
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	github.com/xuri/excelize/v2 v2.11.1
@@ -28,7 +28,7 @@ require (
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	github.com/xuri/efp v0.0.3-0.20260924042702-217b81952dec // indirect
 	github.com/xuri/nfp v0.0.2-0.20250530014748-2ddeb826f9a9 // indirect
-	go.yaml.in/yaml/v3 v3.0.4 // indirect
+	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
